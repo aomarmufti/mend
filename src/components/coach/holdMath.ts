@@ -428,8 +428,8 @@ export interface SignalReading {
   hint?: string;
 }
 
-function visible(p: NormalizedLandmark | undefined): p is NormalizedLandmark {
-  return !!p && (typeof p.visibility !== "number" || p.visibility >= 0.5);
+function visible(p: NormalizedLandmark | undefined, min = 0.5): p is NormalizedLandmark {
+  return !!p && (typeof p.visibility !== "number" || p.visibility >= min);
 }
 
 function correct(p: NormalizedLandmark, aspect: number): Point {
@@ -455,6 +455,7 @@ export function legAngles(
   landmarks: NormalizedLandmark[],
   side: Side,
   aspect: number,
+  minVisibility = 0.5,
 ): LegAngles | null {
   const i =
     side === "left"
@@ -465,7 +466,14 @@ export function legAngles(
   const hip = landmarks[i.hip];
   const knee = landmarks[i.knee];
   const ankle = landmarks[i.ankle];
-  if (!visible(shoulder) || !visible(hip) || !visible(knee) || !visible(ankle)) return null;
+  if (
+    !visible(shoulder, minVisibility) ||
+    !visible(hip, minVisibility) ||
+    !visible(knee, minVisibility) ||
+    !visible(ankle, minVisibility)
+  ) {
+    return null;
+  }
 
   return {
     side,
@@ -509,6 +517,13 @@ export function evaluateSignal(
   );
 
   if (signal.kind === "jointBand") {
+    // A hand gripping the ankle (quad stretch) or a limb partly behind the body
+    // drops that joint to 0.3 to 0.5 confidence. Reading nothing there was read
+    // as "out of position" a second later, so the hold kept pausing mid-stretch.
+    // The angle is still a good estimate at that confidence, so use it.
+    const legs = [legAngles(landmarks, "left", aspect, 0.25), legAngles(landmarks, "right", aspect, 0.25)].filter(
+      (l): l is LegAngles => l !== null,
+    );
     if (legs.length === 0) return null;
     const matching = legs.find((l) => within(l.knee, signal.knee) && within(l.hip, signal.hip));
     const chosen = matching ?? legs[0];
@@ -732,7 +747,7 @@ function jointBandHint(leg: LegAngles, knee?: AngleBand, hip?: AngleBand): strin
  * confidence threshold; short enough that walking out of frame mid-hold
  * cannot bank a rep the user never earned.
  */
-export const UNREADABLE_GRACE_MS = 1_000;
+export const UNREADABLE_GRACE_MS = 2_000;
 
 export interface ReadabilityTracker {
   lastInPosition: boolean;

@@ -235,9 +235,11 @@ export const mobilityExercises: MobilityExercise[] = [
       // Loosened for a phone held at arm's length: a thigh within 40 degrees of
       // vertical with the heel folded in is a quad stretch. 155 rejected real,
       // correct stretches because the hip angle jitters a few degrees a frame.
-      signal: { kind: "jointBand", knee: { max: 100 }, hip: { min: 140 } },
+      signal: { kind: "jointBand", knee: { max: 105 }, hip: { min: 130 } },
       targetReps: 3,
-      hold: { minHoldMs: 10_000 }, // single-leg balance: 10s, not the 15s of the lying stretches
+      // Single-leg balance on a phone: 10s, and a generous grace and pause so a
+      // wobble or a flickering joint stalls the timer rather than ending the set.
+      hold: { minHoldMs: 10_000, graceMs: 2_000, pauseMs: 10_000 },
       setupHint: "Stand side-on to the camera with your whole body in frame.",
     },
     conditions: ["patellofemoral-pain-syndrome", "knee-osteoarthritis"],
