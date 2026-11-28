@@ -1,185 +1,252 @@
 "use client";
 
-import { useRef, useState } from "react";
 import Link from "next/link";
-import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Exercise } from "@/data/exercises";
-import { SUPPORTED_COACH_SLUG } from "@/data/exercises";
-import { markCompletedToday } from "@/lib/localSession";
-import { logExercise } from "@/lib/exerciseLog";
-import { readActiveConditionSlug } from "@/lib/activeCondition";
-import { CheckIcon } from "@/components/icons";
-import { Logo } from "@/components/brand/Logo";
+import type { CatalogExercise } from "@/data/catalog";
+import { areaLowerLabel } from "@/data/catalog";
+import { ExerciseIntro } from "@/components/exercise/ExerciseIntro";
+import { ExerciseRunner } from "@/components/coach/ExerciseRunner";
+import type { CoachResult } from "@/components/coach/HoldCoach";
+import { PainCheckIn } from "@/components/today/PainCheckIn";
+import { Card, ProgressBar, btnPrimary, eyebrow } from "@/components/ui/kit";
+import { useHydrated } from "@/lib/profile";
+import { logPain } from "@/lib/localSession";
+import { shouldStop } from "@/lib/safety";
+import { useActivePlan, type ActivePlan } from "@/lib/usePlan";
+import { doneToday, streakDetail, trainedDays, useAllRecords, useCompletedDates } from "@/lib/progress";
+import { NextUp } from "@/components/today/NextUp";
+import { milestoneFor } from "@/lib/milestones";
+import { LogoMark } from "@/components/brand/Logo";
 
-// Touches navigator.mediaDevices, so it can only run in the browser.
-const PoseCoach = dynamic(
-  () => import("@/components/coach/PoseCoach").then((m) => m.PoseCoach),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="mt-5 flex aspect-[4/3] items-center justify-center rounded-2xl bg-ink/90">
-        <p className="font-sans text-sm text-paper">Starting the camera…</p>
-      </div>
-    ),
-  },
-);
-
-export function SessionRunner({ exercises }: { exercises: Exercise[] }) {
+export function SessionRunner() {
+  const hydrated = useHydrated();
+  const active = useActivePlan();
+  const records = useAllRecords();
   const router = useRouter();
+
+  const nothing = hydrated && (!active || active.usable.length === 0);
+  useEffect(() => {
+    if (nothing) router.replace("/today");
+  }, [nothing, router]);
+
+  if (!hydrated || !active || nothing) return <div className="min-h-screen" />;
+  return <Session active={active} doneSlugs={doneToday(records)} />;
+}
+
+interface Outcome {
+  exercise: CatalogExercise;
+  result: CoachResult | null;
+}
+
+function Session({ active, doneSlugs }: { active: ActivePlan; doneSlugs: Set<string> }) {
+  const router = useRouter();
+  // Fixed at the start: resume with what is left today, or the whole session
+  // again when everything is already done.
+  const [list] = useState(() => {
+    const left = active.usable.filter((e) => !doneSlugs.has(e.slug));
+    return left.length ? left : active.usable;
+  });
   const [index, setIndex] = useState(0);
-  const [done, setDone] = useState(false);
-  const [coaching, setCoaching] = useState(false);
-  const [startedAt] = useState(() => Date.now());
-  const loggedRef = useRef<Set<string>>(new Set());
+  const [running, setRunning] = useState<null | "camera" | "manual">(null);
+  const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  const [painLogged, setPainLogged] = useState(false);
+  const allRecords = useAllRecords();
+  const allCompleted = useCompletedDates();
+  const [asking, setAsking] = useState(false);
+  const [midPain, setMidPain] = useState(3);
 
-  // Marking an exercise done has to leave a record, or Today reports the day
-  // complete while Progress reports nothing happened. Reps are null-equivalent
-  // here: this is a self-reported completion, not a counted one, and the
-  // history must not imply otherwise.
-  const logManual = (exercise: Exercise) => {
-    if (loggedRef.current.has(exercise.slug)) return;
-    loggedRef.current.add(exercise.slug);
-    logExercise({
-      conditionSlug: readActiveConditionSlug(),
-      exerciseSlug: exercise.slug,
-      exerciseName: exercise.name,
-      reps: 0,
-      sets: 1,
-      durationMs: Date.now() - startedAt,
-      avgScore: null,
-      selfReported: true,
-    });
+  const advance = (result: CoachResult | null) => {
+    const exercise = list[index];
+    setOutcomes((o) => [...o, { exercise, result }]);
+    setRunning(null);
+    setIndex((i) => i + 1);
+    // A quick pain check between exercises, but not after the last one: the
+    // end-of-session check-in covers that.
+    if (result && result.reps > 0 && index + 1 < list.length) setAsking(true);
+    window.scrollTo(0, 0);
   };
 
-  const goNext = (isLast: boolean) => {
-    setCoaching(false);
-    logManual(exercises[index]);
-    if (isLast) {
-      markCompletedToday();
-      setDone(true);
-    } else {
-      setIndex((i) => i + 1);
-    }
-  };
-
-  if (done) {
+  if (index >= list.length) {
+    const area = areaLowerLabel(active.shape.areaLabel);
+    const doneCount = outcomes.filter((o) => o.result !== null && o.result.reps > 0).length;
+    const didAny = doneCount > 0;
+    const didAll = didAny && doneCount === outcomes.length;
+    const { count: streak } = streakDetail(trainedDays(allRecords, allCompleted));
     return (
-      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
-        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-moss/15">
-          <CheckIcon className="h-8 w-8 text-moss" />
-        </span>
-        <h1 className="mt-5 font-display text-3xl">Session complete.</h1>
-        <p className="mt-2 font-sans text-sm text-ink/60">
-          Nice work — that&apos;s today done. See you tomorrow.
+      <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col px-5 pt-[calc(2.5rem+env(safe-area-inset-top))] pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-success-soft text-3xl text-success">✓</span>
+        <h1 className="mt-4 font-display text-3xl font-extrabold">
+          {didAll ? "Session complete." : didAny ? "Good work today." : "Session ended."}
+        </h1>
+        <p className="mt-1 font-sans text-sm text-ink/60">
+          {didAll
+            ? `${streak > 0 ? `${streak} day streak. ` : ""}That's today done. See you tomorrow.`
+            : didAny
+              ? `${streak > 0 ? `${streak} day streak. ` : ""}${doneCount} of ${outcomes.length} done. You can pick up the rest from Today whenever you like.`
+              : "Nothing was logged this time. Come back when you're ready: even a short session counts."}
         </p>
-        <Link
-          href="/today"
-          className="mt-8 flex w-full items-center justify-center rounded-xl bg-pine py-3.5 font-sans text-sm font-semibold text-paper transition hover:opacity-90"
-        >
+
+        {didAny && milestoneFor(streak) && (
+          <p className="mt-3 rounded-2xl bg-success-soft px-4 py-3 font-sans text-sm font-extrabold text-success">
+            {milestoneFor(streak)!.line}
+          </p>
+        )}
+
+        <div className="mt-5 grid gap-2">
+          {outcomes.map(({ exercise, result }) => {
+            const scored = result?.sets.filter((s) => s.form !== null) ?? [];
+            const form = scored.length ? Math.round(scored.reduce((a, s) => a + (s.form ?? 0), 0) / scored.length) : null;
+            return (
+              <Card key={exercise.slug} className="flex items-center justify-between p-3.5">
+                <span className="min-w-0">
+                  <span className="block truncate font-sans text-sm font-bold">{exercise.name}</span>
+                  <span className="font-sans text-xs text-ink/55">
+                    {result === null || result.reps === 0
+                      ? "Skipped"
+                      : `${result.reps} ${exercise.coach?.mode === "reps" || exercise.manual.kind === "reps" ? "reps" : "sets"}`}
+                  </span>
+                </span>
+                {form !== null && (
+                  <span className="font-sans text-sm font-extrabold text-mint-deep">form {form}</span>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+
+        <div className="mt-4">
+          {painLogged ? (
+            <p className="text-center font-sans text-xs text-ink/55">Check-in saved.</p>
+          ) : (
+            <PainCheckIn area={area} onDone={() => setPainLogged(true)} />
+          )}
+        </div>
+
+        {didAny && (
+          <div className="mt-4">
+            <NextUp active={active} />
+          </div>
+        )}
+
+        <div className="flex-1" />
+        <Link href="/today" className={`${btnPrimary} mt-6`}>
           Back to Today
         </Link>
-
-        <Logo size={20} className="mt-10 text-ink/35" />
+        <Link href="/progress" className="mt-3 text-center font-sans text-xs font-bold text-ink/55">
+          See your progress
+        </Link>
+        <LogoMark className="mx-auto mt-6 h-5 w-5 text-ink/30" />
       </div>
     );
   }
 
-  const exercise = exercises[index];
-  const isLast = index === exercises.length - 1;
-
-  return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col px-5 pt-8 pb-8">
-      <div className="flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => router.push("/today")}
-          className="font-sans text-sm text-ink/50"
-        >
-          ← Exit
-        </button>
-        <span className="font-mono text-xs text-ink/50">
-          {index + 1} of {exercises.length}
-        </span>
-      </div>
-
-      <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-mist">
-        <div
-          className="h-full rounded-full bg-moss transition-all"
-          style={{ width: `${((index + 1) / exercises.length) * 100}%` }}
-        />
-      </div>
-
-      <div className="mt-8 flex-1">
-        <span className="font-sans text-xs font-semibold tracking-wide text-moss uppercase">
-          {exercise.stage} stage
-        </span>
-        <h1 className="mt-1 font-display text-3xl">{exercise.name}</h1>
-        <p className="mt-1 font-mono text-sm text-amber">{exercise.dosage}</p>
-
-        <div className="mt-5 rounded-2xl border border-mist bg-white/60 p-4">
-          <h3 className="font-sans text-sm font-semibold text-ink">Position</h3>
-          <p className="mt-1.5 font-sans text-sm leading-relaxed text-ink/70">
-            {exercise.position}
-          </p>
-        </div>
-
-        {exercise.slug === SUPPORTED_COACH_SLUG &&
-          (coaching ? (
-            <div className="mt-5 -mx-5">
-              <PoseCoach
-                finishLabel="Save reps &amp; continue"
-                onFinish={() => goNext(isLast)}
-              />
-              <button
-                type="button"
-                onClick={() => setCoaching(false)}
-                className="mt-3 w-full px-5 text-center font-sans text-sm text-ink/50"
-              >
-                Turn the camera off
-              </button>
-            </div>
-          ) : (
+  if (asking) {
+    const stop = shouldStop(midPain);
+    return (
+      <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col px-5 pt-[calc(2.5rem+env(safe-area-inset-top))] pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+        <p className={eyebrow}>Quick check</p>
+        <h1 className="mt-1 font-display text-3xl font-extrabold">How does it feel?</h1>
+        <Card className="mt-5">
+          <div className="flex items-baseline justify-between">
+            <span className="font-sans text-sm font-bold">Pain right now</span>
+            <span className="font-display text-3xl font-extrabold text-mint-deep">
+              {midPain}
+              <span className="text-sm text-ink/35">/10</span>
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={10}
+            value={midPain}
+            onChange={(e) => setMidPain(Number(e.target.value))}
+            className="mt-3 w-full accent-[#2FA67F]"
+            aria-label="Pain level, 0 to 10"
+          />
+        </Card>
+        {stop && (
+          <Card className="mt-3 bg-white">
+            <p className="font-sans text-sm font-extrabold">Stop for today</p>
+            <p className="mt-1 font-sans text-xs leading-relaxed text-ink/70">
+              Pain this high is a sign to rest. Take it easy and try again tomorrow. If it doesn&apos;t settle, speak to a clinician.
+            </p>
+          </Card>
+        )}
+        <div className="flex-1" />
+        {stop ? (
+          <>
             <button
               type="button"
-              onClick={() => setCoaching(true)}
-              className="mt-5 flex w-full items-center justify-between rounded-2xl bg-pine px-4 py-3.5 text-left text-paper transition hover:opacity-90"
+              className={btnPrimary}
+              onClick={() => {
+                logPain(midPain);
+                router.push("/today");
+              }}
             >
-              <span>
-                <span className="block font-sans text-sm font-semibold">
-                  Use the camera for this one
-                </span>
-                <span className="mt-0.5 block font-sans text-xs text-paper/70">
-                  Watch the target movement and get live form feedback
-                </span>
-              </span>
-              <span className="shrink-0 font-sans text-lg">→</span>
+              Stop and rest
             </button>
-          ))}
-
-        <div className="mt-4 rounded-2xl border border-mist bg-white/60 p-4">
-          <h3 className="font-sans text-sm font-semibold text-ink">Cues</h3>
-          <ul className="mt-2 space-y-2">
-            {exercise.cues.map((cue, i) => (
-              <li
-                key={i}
-                className="flex items-start gap-2 font-sans text-sm text-ink/70"
-              >
-                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-moss" />
-                {cue}
-              </li>
-            ))}
-          </ul>
-        </div>
+            <button
+              type="button"
+              className="mt-3 text-center font-sans text-xs font-bold text-ink/55"
+              onClick={() => {
+                logPain(midPain);
+                setAsking(false);
+              }}
+            >
+              Carry on anyway
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={btnPrimary}
+            onClick={() => {
+              logPain(midPain);
+              setAsking(false);
+            }}
+          >
+            Continue
+          </button>
+        )}
       </div>
+    );
+  }
 
-      <button
-        type="button"
-        onClick={() => goNext(isLast)}
-        className="mt-6 flex w-full items-center justify-center rounded-xl bg-amber py-3.5 font-sans text-sm font-semibold text-ink transition hover:opacity-90"
-      >
-        {isLast ? "Finish session" : "Mark done — next exercise"}
-      </button>
-    </div>
+  const exercise = list[index];
+  const label = `${index + 1} of ${list.length}`;
+
+  if (running) {
+    return (
+      <ExerciseRunner
+        key={exercise.slug + running}
+        exercise={exercise}
+        camera={running === "camera"}
+        sessionLabel={label}
+        onFinish={(r) => advance(r)}
+        onExit={() => setRunning(null)}
+      />
+    );
+  }
+
+  return (
+    <ExerciseIntro
+      key={exercise.slug}
+      exercise={exercise}
+      back={{ onClick: () => router.push("/today"), label: "Exit session" }}
+      header={
+        <div className="mt-3">
+          <div className="flex justify-between">
+            <span className={eyebrow}>{active.shape.areaLabel} plan · exercise {label}</span>
+            <button type="button" onClick={() => advance(null)} className="font-sans text-xs font-bold text-ink/45">
+              Skip
+            </button>
+          </div>
+          <ProgressBar pct={(index / list.length) * 100} className="mt-2" />
+        </div>
+      }
+      onCamera={() => setRunning("camera")}
+      onManual={() => setRunning("manual")}
+    />
   );
 }

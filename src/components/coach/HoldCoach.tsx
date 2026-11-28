@@ -1,7 +1,7 @@
 "use client";
 
 import { LandmarkSmoother } from "@/components/coach/landmarkSmoother";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type {
   NormalizedLandmark,
@@ -13,6 +13,7 @@ import {
   initialHoldTracker,
   evaluateSignal,
   resolveInPosition,
+  holdWithMargin,
   initialReadability,
   DEFAULT_HOLD_CONFIG,
   trackReps,
@@ -27,11 +28,40 @@ import {
   type HoldSignal,
   type ReadabilityTracker,
 } from "@/components/coach/holdMath";
+import {
+  assessSetup,
+  stepGate,
+  initialGate,
+  meanLuminance,
+  DEFAULT_SETUP,
+  HINT_COPY,
+  type GateState,
+  type HintId,
+  type SetupCheck,
+  type SetupSpec,
+} from "@/components/coach/setupCheck";
+
+export type Framing = "side" | "front";
+export type Posture = "standing" | "lying";
 import { ReferenceLoop, type ReferenceClip } from "@/components/coach/ReferenceLoop";
-import { logExercise } from "@/lib/exerciseLog";
+import { ExerciseDemo } from "@/components/coach/ExerciseDemo";
+import type { MoveNetDetector } from "@/components/coach/movenet";
+import { getDemo } from "@/components/coach/exerciseDemos";
+import { logExercise, type SetDetail } from "@/lib/exerciseLog";
 import { readActiveConditionSlug } from "@/lib/activeCondition";
+import { isIOS } from "@/lib/device";
+import { SetupGuide } from "@/components/coach/SetupGuide";
+import { SetStrip } from "@/components/coach/SetStrip";
+import { AvatarAnimator, FigureCover, type AvatarLook } from "@/components/coach/avatar";
+import { GetReadyCard } from "@/components/coach/GetReadyCard";
+import { getReadyFor } from "@/data/getReady";
+import { GUIDE_PLAYS, readTips, setTips } from "@/lib/tips";
+import { subscribe as subscribeStore } from "@/lib/store";
 import { markCompletedToday } from "@/lib/localSession";
+import { setPrefs, usePrefs } from "@/lib/prefs";
 import { VOICE, stopSpeaking, tone } from "@/components/coach/coachVoice";
+import { Pill, Ring, btnPrimary } from "@/components/ui/kit";
+import { AvatarIcon, SpeakerIcon } from "@/components/icons";
 
 // Self-hosted so the coach works on a weak connection or none at all, and
 // so starting a health activity does not hand a third-party CDN the user's IP.
@@ -39,7 +69,51 @@ const WASM_BASE_URL = "/mediapipe/wasm";
 const MODEL_URL = "/mediapipe/models/pose_landmarker_lite.task";
 
 const CALIBRATION_FRAMES = 30;
+/** MoveNet reports a few times a second, so fewer readings make the same few seconds. */
+const MOVENET_CALIBRATION_FRAMES = 10;
 const UI_INTERVAL_MS = 100;
+/** After this long, offer to start without a perfect line-up. */
+const LINEUP_ESCAPE_MS = 8_000;
+/** No person found for this long: explain setup instead of repeating "Step into view". */
+const NO_BODY_HELP_MS = 5_000;
+/**
+ * The GPU delegate can load and then return nothing, or throw on every
+ * frame, on some phones (iOS Safari's WebGL in particular). If the GPU model
+ * has found no one in this many frames, or failed this many in a row, the
+ * coach rebuilds it on the CPU once.
+ */
+const GPU_ERROR_FRAMES = 8;
+/**
+ * A GPU model that works but is slow is worse than the CPU one: on an Intel
+ * Mac in Safari the GPU took seconds per frame where the CPU took ~120 ms.
+ * After a short warm-up, if the median GPU detection is slower than this,
+ * switch to the CPU once.
+ */
+const GPU_WARMUP_FRAMES = 5;
+const GPU_SLOW_SAMPLES = 10;
+const GPU_SLOW_MS = 150;
+/**
+ * "Found no one" is not the same as "broken": someone walking back from the
+ * laptop is simply not in view yet, and rebuilding the model on the CPU after
+ * a second and a half of an empty room (as this once did) throws away the
+ * good GPU model and slows everything down. Instead, once the GPU model has
+ * seen no one for this many frames, a CPU model gets a second opinion on one
+ * frame every PROBE_EVERY frames. Only if the CPU sees a person the GPU is
+ * missing does the coach switch.
+ */
+const GPU_EMPTY_FRAMES = 90;
+const PROBE_EVERY = 60;
+/**
+ * Frames go to the model through a 2D canvas, not the <video> element.
+ * Uploading a camera-backed <video> straight into WebGL yields blank frames
+ * on some browser and GPU combinations (Safari among them), so the model
+ * runs but never finds anyone, while 2D drawImage of the same video works.
+ * Downscaling also makes each detection cheaper; landmarks are normalised,
+ * so nothing downstream changes.
+ */
+const DETECT_MAX_WIDTH = 640;
+/** Run detection at least this often even if video.currentTime looks stuck. */
+const STALE_FRAME_MS = 100;
 
 export type { HoldSignal };
 
@@ -90,96 +164,186 @@ function torsoLengthOf(landmarks: NormalizedLandmark[], aspect: number): number 
   return length > 0 ? length : null;
 }
 
-const REP_CUE_COPY: Record<RepCue, (remaining: number) => string> = {
-  ready: () => "Ready when you are.",
-  descending: () => "Good — keep going.",
-  holding: () => "That's the depth. Now come back up.",
-  counted: (remaining) =>
-    remaining > 0 ? "Counted. Next one when you're ready." : "That's the set — nice work.",
-  tooFast: () => "Not quite far enough — go a little deeper.",
+const REP_CUE_COPY: Record<RepCue, (remaining: number) => string | null> = {
+  ready: () => null,
+  descending: () => "Good, keep going.",
+  holding: () => "That's the depth. Now come back.",
+  counted: (remaining) => (remaining > 0 ? "Counted. Next one when you're ready." : "That's the set, nice work."),
+  tooFast: () => "Not quite far enough. Go a little further.",
 };
 
 interface CueContext {
   targetSec: number;
   remaining: number;
-  /** Seconds actually held on the set that just banked. */
   lastSetSec: number;
 }
 
-const CUE_COPY: Record<HoldCue, (c: CueContext) => string> = {
-  seek: () => "Get into position to begin.",
-  holding: () => "Hold…",
-  nearly: () => "Nearly there — hold it.",
+const CUE_COPY: Record<HoldCue, (c: CueContext) => string | null> = {
+  seek: () => null,
+  holding: () => null,
+  nearly: () => "Nearly there, hold it.",
   banked: ({ targetSec, remaining }) =>
     remaining > 0
-      ? `Good job — full ${targetSec} seconds. Release, then set up the next one.`
-      : `Good job — full ${targetSec} seconds. That's the set done.`,
-  // Counted, and honest about what was counted. Saying "well done" for nine
-  // seconds of fifteen would be the same dishonesty as a fabricated streak,
-  // just smaller.
+      ? `Good job, full ${targetSec} seconds. Release, then set up the next one.`
+      : `Good job, full ${targetSec} seconds. That's the set done.`,
+  // Counted, and honest about what was counted.
   "banked-partial": ({ lastSetSec, targetSec, remaining }) =>
     remaining > 0
-      ? `Counted — you held ${lastSetSec}s of ${targetSec}s, so that's a partial set. Next one when you're ready.`
-      : `Counted — ${lastSetSec}s of ${targetSec}s, a partial set. That's the last one.`,
+      ? `Counted: ${lastSetSec}s of ${targetSec}s, a partial set. Next one when you're ready.`
+      : `Counted: ${lastSetSec}s of ${targetSec}s, a partial set. That's the last one.`,
+  paused: () => "Paused. Get back into position and the timer carries on from here.",
   "released-early": ({ targetSec }) =>
-    `That was too short to count — aim for at least a few seconds, ideally the full ${targetSec}.`,
+    `Too short to count. Aim for at least a few seconds, ideally the full ${targetSec}.`,
 };
+
+/** Rest between sets of a hold. A suggestion, not a prescription, and it can be skipped. */
+const REST_SEC = 15;
 
 interface UiState {
   cue: HoldCue | RepCue;
+  inPosition: boolean;
+  /** The timer is frozen, waiting for them to get back into position. */
+  paused: boolean;
+  /** Seconds of rest left between sets, or null when not resting. */
+  restSec: number | null;
   elapsedSec: number;
-  targetSec: number;
   reps: number;
-  targetReps: number;
-  kneeAngleDeg: number | null;
-  /** Live 0-100 match against the target position. */
-  form: number | null;
-  /** Sets banked short of the target, of `reps`. */
   partials: number;
+  /** Correction while out of position, or the coaching line while in it. */
   message: string;
+  tone: "good" | "warn" | "bad" | "neutral";
+  /** Line-up: what to do next, the 3-2-1 count, and the four checks. */
+  hint: HintId;
+  count: number | null;
+  checks: SetupCheck[];
+  lineupMs: number;
 }
 
-function initialUi(cfg: HoldExerciseConfig): UiState {
-  return {
-    cue: "seek",
-    elapsedSec: 0,
-    targetSec: Math.round((cfg.hold?.minHoldMs ?? DEFAULT_HOLD_CONFIG.minHoldMs) / 1000),
-    reps: 0,
-    targetReps: cfg.targetReps,
-    kneeAngleDeg: null,
-    form: null,
-    partials: 0,
-    message: cfg.setupHint,
-  };
+export interface CoachResult {
+  reps: number;
+  partials: number;
+  sets: SetDetail[];
+  durationMs: number;
+}
+
+type Vision = Awaited<ReturnType<typeof import("@mediapipe/tasks-vision").FilesetResolver.forVisionTasks>>;
+type PoseLandmarkerClass = typeof import("@mediapipe/tasks-vision").PoseLandmarker;
+type Delegate = "GPU" | "CPU";
+/**
+ * VIDEO tracks across frames and needs strictly increasing timestamps. IMAGE
+ * judges each frame on its own, with no timestamp state, so it is the last
+ * resort when VIDEO keeps throwing: slower and less steady, but it cannot fail
+ * on the bookkeeping that VIDEO can.
+ */
+type DetectMode = "VIDEO" | "IMAGE";
+/**
+ * The pose library ships a SIMD and a non-SIMD WebAssembly build and picks one
+ * by feature detection. Safari reports SIMD support but has been seen trapping
+ * inside the allocator ("Out of bounds memory access ... _malloc") on every
+ * frame, so the non-SIMD build is kept as an explicit alternative.
+ */
+type WasmBuild = "simd" | "nosimd";
+interface Engine {
+  delegate: Delegate;
+  mode: DetectMode;
+  wasm: WasmBuild;
+}
+
+function filesetFor(wasm: WasmBuild): Vision {
+  const name = wasm === "simd" ? "vision_wasm_internal" : "vision_wasm_nosimd_internal";
+  return { wasmLoaderPath: `${WASM_BASE_URL}/${name}.js`, wasmBinaryPath: `${WASM_BASE_URL}/${name}.wasm` };
+}
+
+/** Safari, and every browser on iOS, which all run WebKit underneath. */
+function isWebKit(): boolean {
+  const ua = navigator.userAgent;
+  return /Safari/.test(ua) && !/Chrome\/|Chromium|Edg\//.test(ua);
+}
+
+/** What to try next when an engine keeps throwing, or null when nothing is left. */
+function nextEngine(e: Engine, flipped: boolean): Engine | null {
+  if (e.delegate === "GPU") return { ...e, delegate: "CPU" };
+  if (e.mode === "VIDEO") return { ...e, delegate: "CPU", mode: "IMAGE" };
+  if (!flipped) return { delegate: "CPU", mode: "IMAGE", wasm: e.wasm === "simd" ? "nosimd" : "simd" };
+  return null;
 }
 
 async function createLandmarker(
-  vision: Awaited<ReturnType<typeof import("@mediapipe/tasks-vision").FilesetResolver.forVisionTasks>>,
-  PoseLandmarker: typeof import("@mediapipe/tasks-vision").PoseLandmarker,
-): Promise<PoseLandmarkerType> {
-  const options = (delegate: "GPU" | "CPU") => ({
+  vision: Vision,
+  PoseLandmarker: PoseLandmarkerClass,
+  prefer: Delegate = "GPU",
+  mode: DetectMode = "VIDEO",
+): Promise<{ landmarker: PoseLandmarkerType; delegate: Delegate }> {
+  const options = (delegate: Delegate) => ({
     baseOptions: { modelAssetPath: MODEL_URL, delegate },
-    runningMode: "VIDEO" as const,
+    runningMode: mode,
     numPoses: 1,
+    // MediaPipe needs a WebGL context even on the CPU delegate (it uploads
+    // each frame as a texture). Left to itself, on Safari 17+ it makes one on
+    // an OffscreenCanvas, which fails on some Macs: the GPU model won't load
+    // ("kGpuService") and the CPU one throws on every frame ("GLctx"). A
+    // fresh, ordinary canvas works everywhere we've seen.
+    canvas: document.createElement("canvas"),
   });
-  try {
-    return await PoseLandmarker.createFromOptions(vision, options("GPU"));
-  } catch {
-    return await PoseLandmarker.createFromOptions(vision, options("CPU"));
+  if (prefer === "GPU") {
+    try {
+      return { landmarker: await PoseLandmarker.createFromOptions(vision, options("GPU")), delegate: "GPU" };
+    } catch (err) {
+      console.warn("[coach] GPU pose model failed to load, using CPU", err);
+    }
   }
+  return { landmarker: await PoseLandmarker.createFromOptions(vision, options("CPU")), delegate: "CPU" };
 }
 
 export interface HoldCoachProps {
   config: HoldExerciseConfig;
-  /** Looping footage of the movement, shown beside the live feed. */
-  reference?: ReferenceClip;
-  onFinish?: (result: { reps: number }) => void;
-  finishLabel?: string;
+  /** Looping footage of the movement, shown in a corner while coaching. */
+  reference?: ReferenceClip | null;
+  framing?: Framing;
+  posture?: Posture;
+  /** The exercise's coaching cues; the first is shown while in position. */
+  cues?: string[];
+  /** Called with the result after it is logged. Without it, navigates to `exitHref`. */
+  onFinish?: (result: CoachResult) => void;
+  /** Leave without saving. */
+  onExit?: () => void;
+  exitHref?: string;
+  /** Session progress, e.g. "2 of 3", shown in the header. */
+  sessionLabel?: string;
+  /** Switch this exercise to the timer when the camera can't be used. */
+  onUseTimer?: () => void;
 }
 
-type Status = "idle" | "requesting" | "loading-model" | "calibrating" | "tracking" | "error";
+type Status =
+  | "idle"
+  | "requesting"
+  | "loading-model"
+  | "lineup"
+  | "calibrating"
+  | "tracking"
+  | "done"
+  | "error";
 
-export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoachProps) {
+/**
+ * Full-screen camera coach: line up, then coach, then a summary.
+ *
+ * Screens 7 and 8 of the app flow. The tracking engine is the same one that
+ * was already calibrated against footage (holdMath); this component adds the
+ * line-up gate in front of it, scores form per rep rather than as a live
+ * number, and owns the full-screen layout.
+ */
+export function HoldCoach({
+  config,
+  reference,
+  framing = "side",
+  posture = "standing",
+  cues = [],
+  onFinish,
+  onExit,
+  exitHref = "/plan",
+  sessionLabel,
+  onUseTimer,
+}: HoldCoachProps) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -188,6 +352,7 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
   const lastVideoTimeRef = useRef(-1);
   const lastLandmarksRef = useRef<NormalizedLandmark[] | null>(null);
   const smootherRef = useRef(new LandmarkSmoother());
+  const statusRef = useRef<Status>("idle");
 
   const baselineRef = useRef<Baselines>(emptyBaselines);
   const calibFramesRef = useRef(0);
@@ -196,53 +361,341 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
   const holdTrackerRef = useRef<HoldTracker>(initialHoldTracker);
   const repTrackerRef = useRef<RepTrackerState>(initialRepTrackerState);
   const readabilityRef = useRef<ReadabilityTracker>(initialReadability);
-  const lastReadingRef = useRef<{ side: "left" | "right" | null; kneeAngle: number | null }>({
-    side: null,
-    kneeAngle: null,
-  });
+  const lastSideRef = useRef<"left" | "right" | null>(null);
   const repsRef = useRef(0);
   const partialsRef = useRef(0);
   const lastSetMsRef = useRef(0);
-  // Exponential moving average: the raw per-frame score jitters with the
-  // landmarks, and a percentage that flickers ten points a frame reads as
-  // broken rather than precise.
-  const formRef = useRef<number | null>(null);
-  const formSumRef = useRef(0);
-  const formCountRef = useRef(0);
+  const setsRef = useRef<SetDetail[]>([]);
+  // Form is scored per rep: the mean match over the frames of one attempt,
+  // reported once the attempt banks. A number that moves while you move is
+  // noise to someone mid-stretch; a number per rep is feedback.
+  const attemptRef = useRef({ sum: 0, n: 0 });
   const lastUiRef = useRef(0);
   const startedAtRef = useRef(0);
-  const activeSideRef = useRef<"left" | "right" | null>(null);
-  // Audio fires on transitions only. Without these the cue would be re-spoken
-  // every frame it stayed true, which is ~60 times a second.
+  const lumaRef = useRef<{ value: number | null; at: number }>({ value: null, at: 0 });
+  const lumaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lineupStartRef = useRef(0);
+  // Rest between sets: until when, and whether its end still needs announcing.
+  const restUntilRef = useRef(0);
+  const restOnRef = useRef(false);
+  // The set-up guide covers the screen while the camera and model load behind it. It
+  // plays for the first few sessions (or with ?guide=1), and again on "How to set up".
+  const guideActiveRef = useRef(false);
+  const guideEligible = useSyncExternalStore(
+    subscribeStore,
+    () => new URLSearchParams(window.location.search).get("guide") === "1" || (readTips().guideSeen ?? 0) < GUIDE_PLAYS,
+    () => false,
+  );
+  const [guideDone, setGuideDone] = useState(false);
+  const [guideReplay, setGuideReplay] = useState(false);
+  const showGuide = (guideEligible && !guideDone) || guideReplay;
+  useEffect(() => {
+    guideActiveRef.current = showGuide;
+  }, [showGuide]);
+  const finishGuide = () => {
+    guideActiveRef.current = false;
+    setGuideDone(true);
+    setGuideReplay(false);
+    setTips({ guideSeen: (readTips().guideSeen ?? 0) + 1 });
+    // The line-up clock starts when they can see the camera, not behind the guide.
+    lineupStartRef.current = performance.now();
+    if (voiceOnRef.current && statusRef.current === "lineup") VOICE.lineUp("Let's get you lined up.");
+  };
+  // Before anything counts: which leg, and how to get into position. The camera runs behind
+  // the card, but nothing starts until "I'm ready". Unilateral exercises then run once per leg.
+  const ready = getReadyFor(config.slug, config.setupHint);
+  const readyGateRef = useRef(true);
+  const [cardOpen, setCardOpen] = useState(true);
+  const [leg, setLeg] = useState<"left" | "right">("right");
+  const legRef = useRef<"left" | "right">("right");
+  const [legIdx, setLegIdx] = useState(0);
+  const legIdxRef = useRef(0);
+  const legBaseRef = useRef(0);
+  const [legBase, setLegBase] = useState(0);
+  const chooseLeg = (l: "left" | "right") => {
+    legRef.current = l;
+    setLeg(l);
+  };
+  const imReady = () => {
+    readyGateRef.current = false;
+    setCardOpen(false);
+    gateRef.current = initialGate;
+    lineupStartRef.current = performance.now();
+    if (voiceOnRef.current) VOICE.lineUp("Get into position. It starts by itself once you're steady.");
+  };
+  const gateRef = useRef<GateState>(initialGate);
+  const forceStartRef = useRef(false);
   const spokenCueRef = useRef<HoldCue | RepCue | null>(null);
   const spokenCountRef = useRef<number | null>(null);
   const spokenUnreadableRef = useRef(false);
+  const spokenLineupRef = useRef<{ text: string; at: number; count: number | null }>({ text: "", at: 0, count: null });
   const voiceOnRef = useRef(true);
+  // Detection health, for the GPU -> CPU fallback and the "can't see you" help.
+  const delegateRef = useRef<Delegate>("GPU");
+  const modeRef = useRef<DetectMode>("VIDEO");
+  const wasmRef = useRef<WasmBuild>("simd");
+  // Which tracker is live. MediaPipe is the default; MoveNet (TensorFlow.js)
+  // takes over on WebKit, and anywhere MediaPipe has run out of options.
+  const engineKindRef = useRef<"mediapipe" | "movenet">("mediapipe");
+  const moveNetRef = useRef<MoveNetDetector | null>(null);
+  const moveNetBusyRef = useRef(false);
+  // Counts MoveNet results. The line-up gate and calibration judge stillness
+  // and average positions, which only means something once per new reading:
+  // run per screen tick on one cached reading, a few pixels of shimmer between
+  // readings looks like fast movement and the countdown never finishes.
+  const detectSeqRef = useRef(0);
+  const gateSeqRef = useRef(-1);
+  const lastGateRef = useRef<{ assessment: ReturnType<typeof assessSetup>; step: ReturnType<typeof stepGate> } | null>(null);
+  const flippedRef = useRef(false);
+  const detectWidthRef = useRef(DETECT_MAX_WIDTH);
+  const rebuildingRef = useRef(false);
+  const probeRef = useRef<PoseLandmarkerType | null>(null);
+  const probingRef = useRef(false);
+  const lastTsRef = useRef(0);
+  const lastErrorRef = useRef("");
+  const announcedRef = useRef(false);
+  const simulateRef = useRef("");
+  const framesRef = useRef(0);
+  const hitsRef = useRef(0);
+  const errorRunRef = useRef(0);
+  const lastSeenRef = useRef(0);
+  const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastDetectAtRef = useRef(0);
+  const detectMsRef = useRef<number[]>([]);
 
   const holdConfig: HoldConfig = { ...DEFAULT_HOLD_CONFIG, ...config.hold };
   const repConfig: RepConfig = { ...DEFAULT_REP_CONFIG, ...config.rep };
   const isReps = config.mode === "reps";
+  const targetSec = Math.round(holdConfig.minHoldMs / 1000);
+  const holdCue = cues[0] ?? "Hold the position.";
+  // Posture is judged along the body's longer axis by assessSetup, so lying
+  // and standing share one spec; only the orientation differs per exercise.
+  const setupSpec: SetupSpec = { ...DEFAULT_SETUP, orientation: framing };
+  void posture;
 
-  const [status, setStatus] = useState<Status>("idle");
+  const [status, setStatusState] = useState<Status>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [ui, setUi] = useState<UiState>(() => initialUi(config));
-  const [voiceOn, setVoiceOn] = useState(true);
+  const [ui, setUi] = useState<UiState>({
+    cue: "seek",
+    inPosition: false,
+    paused: false,
+    restSec: null,
+    elapsedSec: 0,
+    reps: 0,
+    partials: 0,
+    message: config.setupHint,
+    tone: "neutral",
+    hint: "no-body",
+    count: null,
+    checks: [],
+    lineupMs: 0,
+  });
+  const [sets, setSets] = useState<SetDetail[]>([]);
+  // A clear "that set counted" moment, so nobody has to guess whether it did.
+  const [banner, setBanner] = useState<{ title: string; detail: string; partial: boolean } | null>(null);
+  // Saved preference. The loop reads the ref so it never restarts on a toggle.
+  const { voice: voiceOn, avatar: avatarOn, look: avatarLook } = usePrefs();
+  useEffect(() => {
+    voiceOnRef.current = voiceOn;
+  }, [voiceOn]);
+  // Avatar view: the figure is drawn on the canvas from the tracked pose instead of the camera picture.
+  const avatarRef = useRef(false);
+  const lookRef = useRef<AvatarLook>(avatarLook);
+  const coverRef = useRef(new FigureCover());
+  const animatorRef = useRef<AvatarAnimator | null>(null);
+  useEffect(() => {
+    avatarRef.current = avatarOn;
+    lookRef.current = avatarLook;
+  }, [avatarOn, avatarLook]);
+  const [needsTap, setNeedsTap] = useState(false);
+  const [noBodyHelp, setNoBodyHelp] = useState(false);
+  const [helpDismissed, setHelpDismissed] = useState(false);
+  const [bodySeen, setBodySeen] = useState(false);
+  // Brief confirmation the first time the body is read, so it is clear the
+  // system has found you before it starts asking you to move.
+  const [gotYou, setGotYou] = useState(false);
+  // Set only when detection is failing outright, as opposed to finding no one.
+  const [trackerError, setTrackerError] = useState("");
+  const [diag, setDiag] = useState("");
+  // Diagnostics are for us, not users: shown only with ?debug in the address.
+  const debug = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).has("debug"),
+    () => false,
+  );
+  const [showRef, setShowRef] = useState(true);
+
+  const setStatus = (s: Status) => {
+    statusRef.current = s;
+    setStatusState(s);
+  };
 
   useEffect(() => {
     let cancelled = false;
     let stream: MediaStream | null = null;
+    let visionRef: { PoseLandmarker: PoseLandmarkerClass } | null = null;
+
+    /**
+     * Rebuild the model on a different engine. Used when the current one keeps
+     * throwing, or when the CPU has shown the GPU is blind. The old model is
+     * closed first: on phones and Safari every extra instance is a lot of
+     * memory, and a second one alive beside the first is how allocation fails.
+     */
+    async function rebuild(engine: Engine, reason: string) {
+      if (rebuildingRef.current || !visionRef) return;
+      rebuildingRef.current = true;
+      console.warn(`[coach] ${reason}; rebuilding the pose model (${engine.delegate}/${engine.mode}/${engine.wasm})`);
+      try {
+        const old = landmarkerRef.current;
+        landmarkerRef.current = null;
+        old?.close();
+        const { landmarker, delegate } = await createLandmarker(
+          filesetFor(engine.wasm),
+          visionRef.PoseLandmarker,
+          engine.delegate,
+          engine.mode,
+        );
+        if (cancelled) {
+          landmarker.close();
+          return;
+        }
+        landmarkerRef.current = landmarker;
+        delegateRef.current = delegate;
+        modeRef.current = engine.mode;
+        wasmRef.current = engine.wasm;
+        framesRef.current = 0;
+        hitsRef.current = 0;
+        detectMsRef.current = [];
+        errorRunRef.current = 0;
+        lastTsRef.current = 0;
+        lastVideoTimeRef.current = -1;
+      } catch (err) {
+        console.error(`[coach] ${engine.delegate}/${engine.mode}/${engine.wasm} pose model failed to build`, err);
+        lastErrorRef.current = `build ${engine.delegate}/${engine.mode}/${engine.wasm}: ${err instanceof Error ? err.message : String(err)}`;
+        errorRunRef.current = 30;
+      } finally {
+        rebuildingRef.current = false;
+      }
+    }
+
+    /** Switch to the TensorFlow.js MoveNet tracker, closing MediaPipe first. */
+    async function startMoveNet(reason: string) {
+      if (rebuildingRef.current || engineKindRef.current === "movenet") return;
+      rebuildingRef.current = true;
+      console.warn(`[coach] ${reason}; switching to the MoveNet tracker`);
+      try {
+        const old = landmarkerRef.current;
+        landmarkerRef.current = null;
+        old?.close();
+        probeRef.current?.close();
+        probeRef.current = null;
+        const { createMoveNet, chooseVariant } = await import("@/components/coach/movenet");
+        const detector = await createMoveNet(chooseVariant(window.location.search));
+        if (cancelled) {
+          detector.close();
+          return;
+        }
+        moveNetRef.current = detector;
+        engineKindRef.current = "movenet";
+        lastLandmarksRef.current = null;
+        framesRef.current = 0;
+        hitsRef.current = 0;
+        errorRunRef.current = 0;
+        lastVideoTimeRef.current = -1;
+      } catch (err) {
+        console.error("[coach] MoveNet failed to start", err);
+        lastErrorRef.current = `movenet: ${err instanceof Error ? err.message : String(err)}`;
+        errorRunRef.current = 30;
+      } finally {
+        rebuildingRef.current = false;
+      }
+    }
+
+    /**
+     * Hand a frame to MoveNet. Its detection is asynchronous, so the loop keeps
+     * drawing with the latest result while one is in flight, and at most one is
+     * ever in flight.
+     */
+    function kickMoveNet(frame: HTMLCanvasElement | HTMLVideoElement) {
+      const detector = moveNetRef.current;
+      if (!detector || moveNetBusyRef.current) return;
+      moveNetBusyRef.current = true;
+      detector
+        .detect(frame)
+        .then((lm) => {
+          errorRunRef.current = 0;
+          lastLandmarksRef.current = lm;
+          detectSeqRef.current += 1;
+          if (lm) {
+            hitsRef.current += 1;
+            lastSeenRef.current = performance.now();
+          }
+        })
+        .catch((err) => {
+          errorRunRef.current += 1;
+          lastErrorRef.current = err instanceof Error ? err.message : String(err);
+          if (errorRunRef.current === 1) console.warn("[coach] MoveNet failed on a frame", err);
+        })
+        .finally(() => {
+          moveNetBusyRef.current = false;
+        });
+    }
+
+    /** The detection keeps throwing: step down to the next engine, if there is one. */
+    function recover() {
+      if (engineKindRef.current === "movenet") return;
+      const current: Engine = { delegate: delegateRef.current, mode: modeRef.current, wasm: wasmRef.current };
+      const next = nextEngine(current, flippedRef.current);
+      if (!next) {
+        void startMoveNet("MediaPipe has no engine left to try");
+        return;
+      }
+      if (next.wasm !== current.wasm) flippedRef.current = true;
+      void rebuild(next, `${current.delegate}/${current.mode}/${current.wasm} keeps failing`);
+    }
+
+    /**
+     * The GPU model has seen no one for a while. That usually just means no one
+     * is in view. Ask a CPU model about the current frame to find out which.
+     */
+    async function probeCpu() {
+      if (probingRef.current || rebuildingRef.current || !visionRef) return;
+      probingRef.current = true;
+      try {
+        if (!probeRef.current) {
+          probeRef.current = (
+            await createLandmarker(filesetFor(wasmRef.current), visionRef.PoseLandmarker, "CPU", "IMAGE")
+          ).landmarker;
+        }
+        const fc = frameCanvasRef.current;
+        if (cancelled || !fc) return;
+        const sees = probeRef.current.detect(fc).landmarks.length > 0;
+        if (sees && hitsRef.current === 0 && delegateRef.current === "GPU") {
+          probeRef.current?.close();
+          probeRef.current = null;
+          await rebuild({ delegate: "CPU", mode: "VIDEO", wasm: wasmRef.current }, "the CPU model sees someone the GPU model does not");
+        }
+      } catch (err) {
+        console.warn("[coach] CPU probe failed", err);
+      } finally {
+        probingRef.current = false;
+      }
+    }
 
     async function start() {
+      // ?simulate=video-fails makes every video-mode detection throw, so the
+      // recovery path can be exercised without a device that breaks that way.
+      simulateRef.current = new URLSearchParams(window.location.search).get("simulate") ?? "";
       setStatus("requesting");
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: 960, height: 540 },
+          video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false,
         });
       } catch (err) {
         if (cancelled) return;
         console.error(err);
-        setError("Camera permission was denied or no camera is available.");
+        setError("Camera permission was denied or no camera is available. You can still do this one with the timer.");
         setStatus("error");
         return;
       }
@@ -251,28 +704,84 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
       const video = videoRef.current;
       if (!video) return;
       video.srcObject = stream;
-      await video.play().catch(() => {});
+      // Autoplay can be refused (Low Power Mode on iOS, some in-app browsers).
+      // The model would then be reading a frozen frame, so ask for a tap.
+      await video.play().catch((err) => {
+        console.warn("[coach] video.play() refused", err);
+        if (!cancelled) setNeedsTap(true);
+      });
 
       setStatus("loading-model");
       try {
-        const { FilesetResolver, PoseLandmarker } = await import("@mediapipe/tasks-vision");
-        const vision = await FilesetResolver.forVisionTasks(WASM_BASE_URL);
-        const landmarker = await createLandmarker(vision, PoseLandmarker);
-        if (cancelled) {
-          landmarker.close();
-          return;
+        const params = new URLSearchParams(window.location.search);
+        const webkit = isWebKit();
+        const want = params.get("engine");
+        // iPhone and iPad: MediaPipe on its CPU delegate. A camera-check report from an
+        // iPhone 16 showed the GPU path taking ~15 s to produce its first frame, while the
+        // CPU path started in ~140 ms and ran at ~16 ms a frame, with no allocator trap. If
+        // it fails to load, the coach falls back to MoveNet below.
+        const iosAuto = webkit && isIOS() && !want;
+        // Other WebKit (desktop Safari) goes straight to MoveNet: MediaPipe's WebAssembly
+        // build has been seen trapping in the allocator there, and skipping it also saves
+        // loading ~11 MB of wasm. ?engine=movenet|mediapipe overrides this to try a device
+        // each way.
+        const useMoveNet = want === "movenet" || (webkit && want !== "mediapipe" && !iosAuto);
+        let usedMediaPipe = false;
+        if (!useMoveNet) {
+          try {
+            const { PoseLandmarker } = await import("@mediapipe/tasks-vision");
+            visionRef = { PoseLandmarker };
+            // Off WebKit, MediaPipe runs on the GPU model with the SIMD build, as
+            // before. URL switches (?delegate=cpu|gpu, ?wasm=simd|nosimd,
+            // ?mode=image) let a device be tried each way without a rebuild.
+            const delegateParam = params.get("delegate");
+            const engine: Engine = {
+              delegate: delegateParam === "cpu" || (iosAuto && delegateParam !== "gpu") ? "CPU" : "GPU",
+              mode: params.get("mode") === "image" ? "IMAGE" : "VIDEO",
+              wasm: params.get("wasm") === "nosimd" ? "nosimd" : "simd",
+            };
+            const { landmarker, delegate } = await createLandmarker(
+              filesetFor(engine.wasm),
+              PoseLandmarker,
+              engine.delegate,
+              engine.mode,
+            );
+            if (cancelled) {
+              landmarker.close();
+              return;
+            }
+            landmarkerRef.current = landmarker;
+            delegateRef.current = delegate;
+            modeRef.current = engine.mode;
+            wasmRef.current = engine.wasm;
+            usedMediaPipe = true;
+          } catch (err) {
+            if (!iosAuto) throw err;
+            console.warn("[coach] MediaPipe failed to start on this iPhone, using MoveNet", err);
+            visionRef = null;
+          }
         }
-        landmarkerRef.current = landmarker;
+        if (!usedMediaPipe) {
+          const { createMoveNet, chooseVariant } = await import("@/components/coach/movenet");
+          const detector = await createMoveNet(chooseVariant(window.location.search));
+          if (cancelled) {
+            detector.close();
+            return;
+          }
+          moveNetRef.current = detector;
+          engineKindRef.current = "movenet";
+        }
       } catch (err) {
         if (cancelled) return;
         console.error(err);
-        setError("Couldn't load the pose model — check your internet connection.");
+        setError("Couldn't load the pose model on this device.");
         setStatus("error");
         return;
       }
 
-      startedAtRef.current = Date.now();
-      setStatus("calibrating");
+      lineupStartRef.current = performance.now();
+      setStatus("lineup");
+      if (voiceOnRef.current && !guideActiveRef.current) VOICE.lineUp("Let's get you lined up.");
       loop();
     }
 
@@ -285,24 +794,110 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
       rafRef.current = requestAnimationFrame(process);
     }
 
+    function sampleLuminance(video: HTMLVideoElement, now: number) {
+      if (now - lumaRef.current.at < 500) return;
+      lumaRef.current.at = now;
+      if (!lumaCanvasRef.current) lumaCanvasRef.current = document.createElement("canvas");
+      const c = lumaCanvasRef.current;
+      c.width = 32;
+      c.height = 18;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      try {
+        ctx.drawImage(video, 0, 0, 32, 18);
+        lumaRef.current.value = meanLuminance(ctx.getImageData(0, 0, 32, 18).data);
+      } catch {
+        lumaRef.current.value = null;
+      }
+    }
+
     function tick() {
       const video = videoRef.current;
       const canvas = canvasRef.current;
       const landmarker = landmarkerRef.current;
-      if (!video || !canvas || !landmarker) return;
+      const useMoveNet = engineKindRef.current === "movenet";
+      if (!video || !canvas || (useMoveNet ? !moveNetRef.current : !landmarker)) return;
       if (video.readyState < 2 || !video.videoWidth) return;
+      const phase = statusRef.current;
+      if (phase === "done" || phase === "error") return;
+      // Nothing is judged while the set-up guide is on screen.
+      if (guideActiveRef.current) return;
 
       const now = performance.now();
       let landmarks: NormalizedLandmark[] | null = null;
 
-      if (video.currentTime !== lastVideoTimeRef.current) {
+      if (rebuildingRef.current) return;
+      const freshFrame = video.currentTime !== lastVideoTimeRef.current || now - lastDetectAtRef.current > STALE_FRAME_MS;
+      if (freshFrame) {
         lastVideoTimeRef.current = video.currentTime;
+        lastDetectAtRef.current = now;
+        framesRef.current += 1;
         try {
-          const result = landmarker.detectForVideo(video, now);
-          landmarks = result.landmarks[0] ?? null;
-          lastLandmarksRef.current = landmarks;
-        } catch {
-          /* a dropped frame is not worth tearing the loop down for */
+          if (useMoveNet) {
+            // MoveNet crops and scales straight from the video into its own
+            // small canvas, so there is no full-size copy on the way.
+            kickMoveNet(video);
+            landmarks = lastLandmarksRef.current;
+          } else if (landmarker) {
+            if (!frameCanvasRef.current) frameCanvasRef.current = document.createElement("canvas");
+            const fc = frameCanvasRef.current;
+            const fw = Math.min(detectWidthRef.current, video.videoWidth);
+            const fh = Math.round((fw * video.videoHeight) / video.videoWidth);
+            if (fc.width !== fw || fc.height !== fh) {
+              fc.width = fw;
+              fc.height = fh;
+            }
+            fc.getContext("2d")?.drawImage(video, 0, 0, fw, fh);
+            if (
+              simulateRef.current === "mediapipe-fails" ||
+              (simulateRef.current === "video-fails" && modeRef.current === "VIDEO")
+            ) {
+              throw new Error("simulated MediaPipe failure");
+            }
+            // Whole, strictly increasing milliseconds: two frames can never
+            // share a timestamp, whatever the clock or the frame pacing does.
+            const ts = Math.max(Math.round(now), lastTsRef.current + 1);
+            lastTsRef.current = ts;
+            const t0 = performance.now();
+            const result = modeRef.current === "IMAGE" ? landmarker.detect(fc) : landmarker.detectForVideo(fc, ts);
+            landmarks = result.landmarks[0] ?? null;
+            lastLandmarksRef.current = landmarks;
+            errorRunRef.current = 0;
+            if (delegateRef.current === "GPU" && framesRef.current > GPU_WARMUP_FRAMES) {
+              const ms = detectMsRef.current;
+              ms.push(performance.now() - t0);
+              if (ms.length >= GPU_SLOW_SAMPLES) {
+                const median = [...ms].sort((a, b) => a - b)[Math.floor(ms.length / 2)];
+                detectMsRef.current = [];
+                if (median > GPU_SLOW_MS) {
+                  void rebuild(
+                    { delegate: "CPU", mode: modeRef.current, wasm: wasmRef.current },
+                    `GPU pose model is slow (${Math.round(median)} ms a frame)`,
+                  );
+                }
+              }
+            }
+            if (landmarks) {
+              hitsRef.current += 1;
+              lastSeenRef.current = now;
+            }
+          }
+        } catch (err) {
+          // One dropped frame is not worth tearing the loop down for, but a
+          // run of them means this delegate does not work on this device.
+          errorRunRef.current += 1;
+          lastErrorRef.current = err instanceof Error ? err.message : String(err);
+          if (errorRunRef.current === 1) console.warn("[coach] pose detection failed on a frame", err);
+          if (errorRunRef.current >= GPU_ERROR_FRAMES) recover();
+        }
+        if (
+          engineKindRef.current === "mediapipe" &&
+          delegateRef.current === "GPU" &&
+          hitsRef.current === 0 &&
+          framesRef.current >= GPU_EMPTY_FRAMES &&
+          framesRef.current % PROBE_EVERY === 0
+        ) {
+          void probeCpu();
         }
       } else {
         landmarks = lastLandmarksRef.current;
@@ -310,10 +905,83 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
 
       const aspect = video.videoWidth / video.videoHeight;
 
-      // Calibrate resting hip/ankle height and torso length before judging
-      // position, same pattern as PoseCoach's hip-rise calibration.
+      // ---- line up ---------------------------------------------------------
+      if (phase === "lineup") {
+        sampleLuminance(video, now);
+        // Ready → still for a moment → 3, 2, 1 → go. Any slip resets it.
+        let assessment: ReturnType<typeof assessSetup>;
+        let step: ReturnType<typeof stepGate>;
+        const cached = lastGateRef.current;
+        if (useMoveNet && cached && gateSeqRef.current === detectSeqRef.current) {
+          // No new reading since the last step: do not judge stillness again.
+          ({ assessment, step } = cached);
+        } else {
+          assessment = assessSetup(landmarks, { luma: lumaRef.current.value }, aspect, setupSpec);
+          step = stepGate(gateRef.current, assessment, now);
+          gateRef.current = step.state;
+          gateSeqRef.current = detectSeqRef.current;
+          lastGateRef.current = { assessment, step };
+        }
+        if ((step.go || forceStartRef.current) && !readyGateRef.current) {
+          if (voiceOnRef.current) VOICE.inPositionToStart();
+          setStatus("calibrating");
+        } else if (voiceOnRef.current && !readyGateRef.current) {
+          const last = spokenLineupRef.current;
+          if (step.count !== null) {
+            if (step.count !== last.count) {
+              spokenLineupRef.current = { text: "", at: now, count: step.count };
+              VOICE.lineUp(String(step.count));
+            }
+          } else if (step.hint !== "ready") {
+            // A new instruction at once (after 2.5s), the same one every 6s.
+            const text = HINT_COPY[step.hint];
+            if (last.text !== text ? now - last.at > 2500 : now - last.at > 6000) {
+              spokenLineupRef.current = { text, at: now, count: null };
+              VOICE.lineUp(text);
+            }
+          }
+        }
+        drawFrame(canvas, video, landmarks, null, assessment.ready);
+        if (now - lastUiRef.current > UI_INTERVAL_MS) {
+          lastUiRef.current = now;
+          const since = Math.max(lastSeenRef.current, lineupStartRef.current);
+          setNoBodyHelp(!landmarks && now - since > NO_BODY_HELP_MS);
+          setDiag(
+            (engineKindRef.current === "movenet"
+              ? `movenet/${moveNetRef.current?.backend ?? "?"}`
+              : `${delegateRef.current}/${modeRef.current}/${wasmRef.current}`) +
+              ` · ${video.videoWidth}×${video.videoHeight} · frames ${framesRef.current} · found ${hitsRef.current} · errors ${errorRunRef.current}` +
+              (errorRunRef.current > 0 ? ` · ${lastErrorRef.current.slice(0, 120)}` : ""),
+          );
+          if (landmarks) {
+            setBodySeen(true);
+            if (!announcedRef.current) {
+              announcedRef.current = true;
+              setGotYou(true);
+              setTimeout(() => setGotYou(false), 2200);
+              if (voiceOnRef.current) VOICE.lineUp("I can see you.");
+            }
+          }
+          setTrackerError(errorRunRef.current >= 30 ? lastErrorRef.current || "unknown error" : "");
+          setUi((u) => ({
+            ...u,
+            hint: step.hint,
+            count: step.count,
+            checks: assessment.checks,
+            lineupMs: now - lineupStartRef.current,
+          }));
+        }
+        return;
+      }
+
+      // ---- calibrate resting position (only from lined-up frames) ----------
       const b = baselineRef.current;
-      if (calibFramesRef.current < CALIBRATION_FRAMES && landmarks) {
+      if (phase === "calibrating" && landmarks) {
+        if (useMoveNet && gateSeqRef.current === detectSeqRef.current) {
+          drawFrame(canvas, video, landmarks, null, true);
+          return;
+        }
+        gateSeqRef.current = detectSeqRef.current;
         const torso = torsoLengthOf(landmarks, aspect);
         const leftHip = landmarks[LANDMARK.leftHip];
         const rightHip = landmarks[LANDMARK.rightHip];
@@ -327,81 +995,60 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
           if (leftAnkle && visibilityOf(leftAnkle) >= 0.5) sums.ankleY.left += leftAnkle.y;
           if (rightAnkle && visibilityOf(rightAnkle) >= 0.5) sums.ankleY.right += rightAnkle.y;
           calibFramesRef.current += 1;
-          if (calibFramesRef.current >= CALIBRATION_FRAMES) {
+          if (calibFramesRef.current >= (useMoveNet ? MOVENET_CALIBRATION_FRAMES : CALIBRATION_FRAMES)) {
             const n = calibFramesRef.current;
             baselineRef.current = {
               hipY: { left: sums.hipY.left / n || null, right: sums.hipY.right / n || null },
               ankleY: { left: sums.ankleY.left / n || null, right: sums.ankleY.right / n || null },
               torsoLength: sums.torso / n,
             };
+            startedAtRef.current = Date.now();
             setStatus("tracking");
           }
         }
+        drawFrame(canvas, video, landmarks, null, true);
+        return;
+      }
+      if (phase !== "tracking") return;
+      // Between legs the card is up: draw, but count nothing until they are ready.
+      if (readyGateRef.current) {
+        drawFrame(canvas, video, landmarks, null, false);
+        return;
       }
 
       // A frame the model cannot read is not the same as a frame where the
-      // user has let go: passing "can't see" through as "out of position"
-      // resets a legitimate hold every time a landmark flickers across its
-      // confidence threshold. resolveInPosition carries the last known state
-      // for a short grace period instead.
-      const reading = landmarks
-        ? evaluateSignal(landmarks, aspect, config.signal, b.ankleY, b.torsoLength)
+      // user has let go; resolveInPosition carries the last state briefly.
+      const rawReading = landmarks
+        ? evaluateSignal(landmarks, aspect, config.signal, b.ankleY, b.torsoLength, b.hipY)
         : null;
-      if (reading) {
-        // 0.82 old / 0.18 new: settles within about a second of real change
-        // while absorbing single-frame landmark jitter.
-        formRef.current =
-          formRef.current === null
-            ? reading.quality
-            : formRef.current * 0.82 + reading.quality * 0.18;
-        formSumRef.current += reading.quality;
-        formCountRef.current += 1;
-      }
+      // For holds, being just outside the target mid-hold is not letting go.
+      const reading = isReps ? rawReading : holdWithMargin(rawReading, holdTrackerRef.current.phase !== "seeking");
       const resolved = resolveInPosition(readabilityRef.current, reading, now);
       readabilityRef.current = resolved.tracker;
-      const inPosition = resolved.inPosition;
-
-      // Keep the overlay on the last leg we could read, so a flicker doesn't
-      // strobe the highlight off and back on again mid-hold.
-      if (reading) {
-        lastReadingRef.current = { side: reading.side, kneeAngle: reading.kneeAngle };
-      } else if (!resolved.inPosition) {
-        lastReadingRef.current = { side: null, kneeAngle: null };
+      // During the rest between sets nothing starts counting, whatever the body is doing.
+      const resting = !isReps && now < restUntilRef.current;
+      if (restOnRef.current && !resting) {
+        restOnRef.current = false;
+        restUntilRef.current = 0;
+        if (voiceOnRef.current) VOICE.restOver(repsRef.current - legBaseRef.current + 1);
       }
-      const { side: drawSide, kneeAngle: kneeAngleDeg } = lastReadingRef.current;
+      const inPosition = resting ? false : resolved.inPosition;
+      if (reading && inPosition) {
+        attemptRef.current.sum += reading.quality;
+        attemptRef.current.n += 1;
+      }
+      if (reading) lastSideRef.current = reading.side;
+      else if (!inPosition) lastSideRef.current = null;
 
-      activeSideRef.current = drawSide;
-
-      // Both modes read the same in-position boolean; only the banking rule
-      // differs. `result` is normalised so everything downstream — voice,
-      // drawing, the UI — stays mode-agnostic.
-      let result: {
-        cue: HoldCue | RepCue;
-        repBanked: boolean;
-        elapsedMs: number;
-        partial: boolean;
-        bankedMs: number;
-      };
+      let result: { cue: HoldCue | RepCue; repBanked: boolean; elapsedMs: number; partial: boolean; bankedMs: number };
       if (isReps) {
         const r = trackReps(repTrackerRef.current, inPosition, now, repConfig);
         repTrackerRef.current = r.tracker;
-        result = {
-          cue: r.cue,
-          repBanked: r.repBanked,
-          elapsedMs: r.inZoneMs,
-          partial: false,
-          bankedMs: 0,
-        };
+        result = { cue: r.cue, repBanked: r.repBanked, elapsedMs: r.inZoneMs, partial: false, bankedMs: 0 };
       } else {
         const h = trackHold(holdTrackerRef.current, inPosition, now, holdConfig);
         holdTrackerRef.current = h.tracker;
-        result = {
-          cue: h.cue,
-          repBanked: h.repBanked,
-          elapsedMs: h.elapsedMs,
-          partial: h.partial,
-          bankedMs: h.bankedMs,
-        };
+        result = { cue: h.cue, repBanked: h.repBanked, elapsedMs: h.elapsedMs, partial: h.partial, bankedMs: h.bankedMs };
       }
 
       // ---- spoken feedback -------------------------------------------------
@@ -420,8 +1067,6 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
           }
           spokenCueRef.current = result.cue;
         }
-        // Count the hold down out loud over its final seconds. Reps have no
-        // target duration to count toward.
         if (!isReps && (result.cue === "holding" || result.cue === "nearly")) {
           const left = Math.ceil((holdConfig.minHoldMs - result.elapsedMs) / 1000);
           if (left > 0 && left <= 3 && spokenCountRef.current !== left) {
@@ -440,52 +1085,109 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
       }
 
       if (result.repBanked) {
-        // Count what was actually performed. Capping at the target silently
-        // discards honest work once the user passes it, and the recorded
-        // number has to match what the person did.
         repsRef.current += 1;
         if (result.partial) partialsRef.current += 1;
         lastSetMsRef.current = result.bankedMs;
+        const a = attemptRef.current;
+        const detail: SetDetail = {
+          heldMs: isReps ? 0 : result.bankedMs,
+          form: a.n ? Math.round(a.sum / a.n) : null,
+          partial: result.partial || undefined,
+        };
+        setsRef.current = [...setsRef.current, detail];
+        setSets(setsRef.current);
+        attemptRef.current = { sum: 0, n: 0 };
+        const remaining = Math.max(0, config.targetReps - (repsRef.current - legBaseRef.current));
         if (voiceOnRef.current) {
-          const remaining = Math.max(0, config.targetReps - repsRef.current);
-          if (result.partial) {
-            VOICE.partialSet(
-              Math.round(result.bankedMs / 1000),
-              Math.round(holdConfig.minHoldMs / 1000),
-              remaining,
-            );
-          } else {
-            VOICE.repBanked(repsRef.current, remaining);
-          }
+          if (isReps) VOICE.repCounted(repsRef.current - legBaseRef.current, remaining);
+          else if (result.partial)
+            VOICE.partialSet(Math.round(result.bankedMs / 1000), targetSec, remaining);
+          else VOICE.repBanked(repsRef.current - legBaseRef.current, remaining);
         }
         spokenCountRef.current = null;
+        if (!isReps) {
+          const n = setsRef.current.length;
+          const heldSec = Math.round(result.bankedMs / 1000);
+          setBanner({
+            partial: result.partial,
+            title: result.partial ? `Set ${n} counted` : `Set ${n} complete`,
+            detail: result.partial
+              ? `Held ${heldSec} of ${targetSec}s, a short set. ${remaining > 0 ? `${remaining} to go.` : "That's the last one."}`
+              : remaining > 0
+                ? `Held ${heldSec}s. ${remaining} ${remaining === 1 ? "set" : "sets"} to go. Rest for ${REST_SEC} seconds.`
+                : `Held ${heldSec}s. All ${config.targetReps} sets done.`,
+          });
+          if (remaining > 0) {
+            restUntilRef.current = performance.now() + REST_SEC * 1000;
+            restOnRef.current = true;
+          }
+          window.setTimeout(() => setBanner(null), remaining === 0 ? 2600 : 3400);
+        }
+        if (remaining === 0) {
+          // Give the final cue a moment on screen before the summary, or before the other leg.
+          window.setTimeout(() => {
+            if (cancelled || statusRef.current !== "tracking") return;
+            if (ready.sides && legIdxRef.current === 0) {
+              const next = legRef.current === "left" ? "right" : "left";
+              legRef.current = next;
+              setLeg(next);
+              legIdxRef.current = 1;
+              setLegIdx(1);
+              legBaseRef.current = repsRef.current;
+              setLegBase(repsRef.current);
+              holdTrackerRef.current = initialHoldTracker;
+              repTrackerRef.current = initialRepTrackerState;
+              readabilityRef.current = initialReadability;
+              attemptRef.current = { sum: 0, n: 0 };
+              restUntilRef.current = 0;
+              restOnRef.current = false;
+              spokenCueRef.current = null;
+              setBanner(null);
+              readyGateRef.current = true;
+              setCardOpen(true);
+              if (voiceOnRef.current) VOICE.lineUp(`That's one leg done. Now your ${next} leg. Swap over, then tap I'm ready.`);
+            } else {
+              setStatus("done");
+            }
+          }, isReps ? 1800 : 2800);
+        }
+      } else if (result.elapsedMs === 0 && !inPosition) {
+        attemptRef.current = { sum: 0, n: 0 };
       }
 
-      drawFrame(canvas, video, landmarks, drawSide, result.cue);
+      drawFrame(canvas, video, landmarks, lastSideRef.current, inPosition || resting);
 
       if (now - lastUiRef.current > UI_INTERVAL_MS) {
         lastUiRef.current = now;
-        const remaining = Math.max(0, config.targetReps - repsRef.current);
-        setUi({
+        const remaining = Math.max(0, config.targetReps - (repsRef.current - legBaseRef.current));
+        const scripted = isReps
+          ? REP_CUE_COPY[result.cue as RepCue](remaining)
+          : CUE_COPY[result.cue as HoldCue]({
+              targetSec,
+              remaining,
+              lastSetSec: Math.round(lastSetMsRef.current / 1000),
+            });
+        const unreadable = resolved.unreadable && !inPosition && !resting;
+        const message = resting
+          ? `Rest. Shake it out. Set ${repsRef.current - legBaseRef.current + 1} starts when you're ready.`
+          : unreadable
+            ? "Looking for you. Make sure your whole body is in frame."
+            : (scripted ?? (inPosition ? holdCue : (reading?.hint ?? "Get into position to begin.")));
+        const paused = result.cue === "paused";
+        const good = !resting && !paused && (result.cue === "banked" || result.cue === "counted" || (inPosition && !scripted));
+        const bad = result.cue === "released-early" || result.cue === "tooFast" || unreadable;
+        setUi((u) => ({
+          ...u,
           cue: result.cue,
+          inPosition,
+          paused,
+          restSec: resting ? Math.max(1, Math.ceil((restUntilRef.current - now) / 1000)) : null,
           elapsedSec: Math.floor(result.elapsedMs / 1000),
-          targetSec: Math.round(holdConfig.minHoldMs / 1000),
-          reps: repsRef.current,
-          targetReps: config.targetReps,
-          kneeAngleDeg,
-          form: formRef.current === null ? null : Math.round(formRef.current),
+          reps: repsRef.current - legBaseRef.current,
           partials: partialsRef.current,
-          message:
-            resolved.unreadable && !resolved.inPosition
-              ? "Looking for you — make sure your whole body is in frame."
-              : isReps
-                ? REP_CUE_COPY[result.cue as RepCue](remaining)
-                : CUE_COPY[result.cue as HoldCue]({
-                    targetSec: Math.round(holdConfig.minHoldMs / 1000),
-                    remaining,
-                    lastSetSec: Math.round(lastSetMsRef.current / 1000),
-                  }),
-        });
+          message,
+          tone: good ? "good" : bad ? "bad" : paused ? "warn" : inPosition ? "good" : "warn",
+        }));
       }
     }
 
@@ -494,7 +1196,7 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
       video: HTMLVideoElement,
       landmarks: NormalizedLandmark[] | null,
       side: "left" | "right" | null,
-      cue: HoldCue | RepCue,
+      good: boolean,
     ) {
       if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
         canvas.width = video.videoWidth;
@@ -503,13 +1205,23 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (avatarRef.current) {
+        // Avatar view: the camera picture stays as the background, the person is covered with a
+        // soft patch, and the figure glides after them, like an avatar on a video call.
+        const animator = (animatorRef.current ??= new AvatarAnimator());
+        const t = performance.now();
+        animator.update(landmarks, canvas.width, canvas.height, t);
+        if (animator.current) coverRef.current.paint(ctx, video, animator.current, canvas.width, canvas.height, animator.visible);
+        animator.draw(ctx, canvas.width, canvas.height, lookRef.current, good, false);
+        return;
+      }
       if (!landmarks || landmarks.length === 0) {
         smootherRef.current.reset();
         return;
       }
       // Smooth what we draw only; scoring above still used the raw landmarks.
       const drawn = smootherRef.current.smooth(landmarks, performance.now());
-      renderSkeleton(ctx, canvas, drawn, side, cue);
+      renderSkeleton(ctx, canvas, drawn, side, good);
     }
 
     start();
@@ -520,6 +1232,10 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       landmarkerRef.current?.close();
       landmarkerRef.current = null;
+      probeRef.current?.close();
+      probeRef.current = null;
+      moveNetRef.current?.close();
+      moveNetRef.current = null;
       stream?.getTracks().forEach((t) => t.stop());
     };
     // config is provided by the parent and not expected to change identity
@@ -527,193 +1243,417 @@ export function HoldCoach({ config, reference, onFinish, finishLabel }: HoldCoac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const endSession = useCallback(() => {
+  const save = useCallback(() => {
     stopSpeaking();
+    const details = setsRef.current;
+    const scored = details.filter((d) => d.form !== null);
+    const durationMs = startedAtRef.current ? Date.now() - startedAtRef.current : 0;
+    const bestHoldMs = Math.max(0, ...details.map((d) => d.heldMs));
     logExercise({
       conditionSlug: readActiveConditionSlug(),
       exerciseSlug: config.slug,
       exerciseName: config.name,
       reps: repsRef.current,
-      sets: 1,
-      durationMs: startedAtRef.current ? Date.now() - startedAtRef.current : 0,
-      avgScore: formCountRef.current
-        ? Math.round(formSumRef.current / formCountRef.current)
+      sets: isReps ? 1 : repsRef.current,
+      durationMs,
+      avgScore: scored.length
+        ? Math.round(scored.reduce((s, d) => s + (d.form ?? 0), 0) / scored.length)
         : null,
       partialReps: partialsRef.current || undefined,
+      setDetails: details,
+      bestHoldMs: bestHoldMs || undefined,
     });
     if (repsRef.current > 0) markCompletedToday();
-    if (onFinish) onFinish({ reps: repsRef.current });
-    else router.push("/progress");
-  }, [router, onFinish, config.slug, config.name]);
+    const result: CoachResult = { reps: repsRef.current, partials: partialsRef.current, sets: details, durationMs };
+    if (onFinish) onFinish(result);
+    else router.push(exitHref);
+  }, [config.slug, config.name, isReps, onFinish, router, exitHref]);
 
-  const busy = status !== "tracking" && status !== "calibrating";
-  const progressPct = isReps
-    ? Math.min(100, (ui.reps / Math.max(1, ui.targetReps)) * 100)
-    : ui.targetSec > 0
-      ? Math.min(100, (ui.elapsedSec / ui.targetSec) * 100)
-      : 0;
+  const exit = () => {
+    stopSpeaking();
+    if (onExit) onExit();
+    else router.push(exitHref);
+  };
 
-  const good = ui.cue === "banked" || ui.cue === "counted" || ui.cue === "holding";
-  const warn =
-    ui.cue === "nearly" || ui.cue === "descending" || ui.cue === "banked-partial";
-  const bad = ui.cue === "released-early" || ui.cue === "tooFast";
-  const cueClass = good
-    ? "bg-moss/10 text-moss"
-    : warn
-      ? "bg-amber/10 text-amber"
-      : bad
-        ? "bg-coral/10 text-coral"
-        : "bg-white/60 text-ink/70";
+  const unit = isReps ? "Rep" : "Set";
+  const current = Math.min(ui.reps + 1, config.targetReps);
+  const lastSet = sets[sets.length - 1];
+  const lastSetLine = lastSet
+    ? isReps
+      ? `Rep ${sets.length}: form ${lastSet.form ?? "–"}`
+      : `Set ${sets.length}: held ${Math.round(lastSet.heldMs / 1000)}s, form ${lastSet.form ?? "–"}`
+    : isReps
+      ? `${config.targetReps} reps`
+      : `${config.targetReps} sets of ${targetSec}s`;
+  const ringPct = isReps
+    ? (ui.reps / Math.max(1, config.targetReps)) * 100
+    : ui.cue === "banked"
+      ? 100
+      : (ui.elapsedSec / Math.max(1, targetSec)) * 100;
+  const messageColor =
+    ui.tone === "good" ? "text-success" : ui.tone === "bad" ? "text-coral" : ui.tone === "warn" ? "text-amber" : "text-ink";
 
   return (
-    <div className="space-y-4 px-5 pt-6">
-      <div className={reference ? "grid grid-cols-2 gap-2" : undefined}>
-        {reference && (
-          <ReferenceLoop clip={reference} className="aspect-[3/4] w-full" />
-        )}
+    <div className="fixed inset-0 z-50 overflow-hidden bg-night text-white">
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        className={`absolute inset-0 h-full w-full -scale-x-100 object-contain`}
+      />
+      {showGuide && <SetupGuide posture={posture} onDone={finishGuide} />}
+      {cardOpen && !showGuide && (status === "lineup" || status === "tracking") && (
+        <GetReadyCard
+          title={legIdx === 1 ? "Switch legs" : "Get ready"}
+          steps={ready.steps}
+          leg={leg}
+          chooseLeg={ready.sides && legIdx === 0}
+          onLeg={chooseLeg}
+          cta={legIdx === 1 ? "I'm ready, start" : "I'm ready"}
+          onReady={imReady}
+        />
+      )}
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full -scale-x-100 object-contain" />
       <div
-        className={`relative w-full overflow-hidden rounded-2xl bg-ink ${
-          reference ? "aspect-[3/4]" : "aspect-[4/3]"
-        }`}
-      >
-        <video ref={videoRef} muted playsInline className="h-full w-full -scale-x-100 object-cover" />
-        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full -scale-x-100" />
+        className="pointer-events-none absolute inset-0"
+        style={{ background: "linear-gradient(180deg,rgba(10,25,30,.6),rgba(10,25,30,0) 24%,rgba(10,25,30,0) 56%,rgba(10,25,30,.85))" }}
+      />
 
-        {busy && (
-          <div className="absolute inset-0 flex items-center justify-center bg-ink/70 px-6 text-center">
-            <p className="font-sans text-sm text-paper">
-              {status === "idle" && "Starting camera…"}
-              {status === "requesting" && "Requesting camera permission…"}
-              {status === "loading-model" && "Loading pose model…"}
-              {status === "error" && (error ?? "Camera unavailable. Check permissions and try again.")}
+
+      <div className="relative mx-auto flex h-full max-w-md flex-col px-4 pt-[calc(0.9rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-between gap-2">
+          <button type="button" onClick={exit} aria-label="Close the coach" className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-lg backdrop-blur">
+            ×
+          </button>
+          <span className="min-w-0 flex-1 truncate font-sans text-sm font-extrabold">{config.name}</span>
+          <Pill tone="glass">
+            {status === "lineup" || status === "calibrating"
+              ? "Line up"
+              : status === "tracking"
+                ? `${ready.sides ? `${leg === "left" ? "Left" : "Right"} leg · ` : ""}${unit} ${current} of ${config.targetReps}`
+                : sessionLabel ?? "Coach"}
+          </Pill>
+          <button
+            type="button"
+            onClick={() => {
+              setPrefs({ avatar: !avatarOn });
+            }}
+            aria-pressed={avatarOn}
+            aria-label={avatarOn ? "Show the camera view" : "Show my avatar"}
+            className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur ${avatarOn ? "bg-mint text-night" : "bg-white/20"}`}
+          >
+            <AvatarIcon className="h-5 w-5" on={avatarOn} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !voiceOn;
+              setPrefs({ voice: next });
+              if (!next) stopSpeaking();
+            }}
+            aria-pressed={voiceOn}
+            aria-label={voiceOn ? "Mute voice" : "Turn voice on"}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-sm backdrop-blur"
+          >
+            <SpeakerIcon className="h-5 w-5" muted={!voiceOn} />
+          </button>
+        </div>
+
+        {(status === "idle" || status === "requesting" || status === "loading-model") && (
+          <div className="flex flex-1 flex-col items-center justify-center text-center">
+            <div className="h-10 w-10 animate-spin rounded-full border-4 border-white/20 border-t-mint" />
+            <p className="mt-4 font-sans text-sm text-white/85">
+              {status === "loading-model" ? "Loading the coach…" : "Asking for the camera…"}
             </p>
+            <p className="mt-1 font-sans text-xs text-white/55">Everything runs on this phone. Nothing is uploaded.</p>
           </div>
         )}
 
-        {status === "calibrating" && (
-          <div className="absolute inset-x-0 top-2 flex justify-center">
-            <span className="rounded-full bg-ink/70 px-3 py-1 font-sans text-[11px] text-paper/90">
-              Hold still — finding your resting position
-            </span>
+        {status === "error" && (
+          <div className="flex flex-1 flex-col items-center justify-center px-4 text-center">
+            <p className="font-sans text-base font-bold">{error}</p>
+            {onUseTimer && (
+              <button type="button" onClick={() => { stopSpeaking(); onUseTimer(); }} className={`${btnPrimary} mt-6`}>
+                Use the timer instead
+              </button>
+            )}
+            <button type="button" onClick={exit} className="mt-4 font-sans text-sm font-bold text-white/80 underline underline-offset-4">
+              Go back
+            </button>
           </div>
         )}
 
-      </div>
-      </div>
-
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-moss" />
-          <span className="truncate font-sans text-[11px] text-ink/55">
-            Processed on-device — nothing uploaded
-          </span>
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            const next = !voiceOn;
-            setVoiceOn(next);
-            voiceOnRef.current = next;
-            if (!next) stopSpeaking();
-          }}
-          aria-pressed={voiceOn}
-          className="shrink-0 rounded-full border border-mist bg-white/60 px-3 py-1.5 font-sans text-[11px] font-medium text-ink/70"
-        >
-          {voiceOn ? "🔊 Voice on" : "🔇 Voice off"}
-        </button>
-      </div>
-
-      <div className="rounded-2xl border border-mist bg-white/60 p-4">
-        <div className="flex items-baseline justify-between">
-          <h3 className="font-sans text-sm font-semibold text-ink">{config.name} — live check</h3>
-          <span className="font-mono text-sm font-semibold text-ink/50">
-            {isReps ? "Rep" : "Set"} {Math.min(ui.reps + 1, ui.targetReps)} of{" "}
-            {ui.targetReps}
-          </span>
-        </div>
-
-        <div className="mt-4 flex items-center justify-center">
-          <div className="relative flex h-28 w-28 items-center justify-center">
-            <svg viewBox="0 0 100 100" className="absolute inset-0 -rotate-90">
-              <circle cx="50" cy="50" r="44" fill="none" stroke="#E7DFCC" strokeWidth="8" />
-              <circle
-                cx="50"
-                cy="50"
-                r="44"
-                fill="none"
-                stroke={good ? "#4B7A63" : warn ? "#D98A3A" : bad ? "#BE4B3C" : "#1C332B"}
-                strokeWidth="8"
-                strokeLinecap="round"
-                strokeDasharray={`${2 * Math.PI * 44}`}
-                strokeDashoffset={`${2 * Math.PI * 44 * (1 - progressPct / 100)}`}
-                className="transition-all duration-150"
-              />
-            </svg>
-            <span className="font-mono text-2xl font-semibold text-pine">
-              {isReps ? ui.reps : `${ui.elapsedSec}s`}
-            </span>
-          </div>
-        </div>
-
-        <div className="mt-4 grid grid-cols-3 gap-2">
-          <div className="rounded-xl bg-paper px-2 py-2.5 text-center">
-            <p className="font-mono text-xl font-semibold text-pine">
-              {ui.reps}
-              {ui.partials > 0 && (
-                <span className="font-sans text-[10px] font-medium text-amber">
-                  {" "}
-                  {ui.partials}p
+        {(status === "lineup" || status === "calibrating") && (
+          <>
+            <div className="mx-auto mt-4 rounded-full bg-white px-4 py-2.5 font-sans text-sm font-extrabold text-ink shadow-[0_8px_24px_rgba(0,0,0,.25)]">
+              {status === "calibrating"
+                ? "✓ Awesome, you're in position"
+                : ui.count !== null
+                  ? "Perfect, starting in…"
+                  : gotYou
+                    ? "✓ I can see you"
+                    : HINT_COPY[ui.hint]}
+            </div>
+            {status === "lineup" && ui.count === null && (
+              <button
+                type="button"
+                onClick={() => {
+                  guideActiveRef.current = true;
+                  setGuideReplay(true);
+                }}
+                className="mx-auto mt-2 font-sans text-xs font-bold text-white/80 underline underline-offset-4"
+              >
+                How to set up
+              </button>
+            )}
+            <div className="flex flex-1 items-center justify-center">
+              {status === "lineup" && ui.count !== null && (
+                <span className="font-display text-8xl font-extrabold text-white drop-shadow-[0_4px_20px_rgba(0,0,0,.45)]" aria-live="assertive">
+                  {ui.count}
                 </span>
               )}
+            </div>
+            {/* Sits at the bottom, above the checks, so it never covers the
+                person it is trying to find. */}
+            {status === "lineup" && noBodyHelp && !helpDismissed && ui.count === null && (
+              <div className="relative mb-2 rounded-2xl bg-night/80 p-3 pr-8 font-sans text-[11px] leading-relaxed text-white/90 backdrop-blur">
+                <button
+                  type="button"
+                  onClick={() => setHelpDismissed(true)}
+                  aria-label="Hide these tips"
+                  className="absolute top-1.5 right-2 h-6 w-6 rounded-full text-sm text-white/70"
+                >
+                  ×
+                </button>
+                <p className="font-bold text-white">
+                  {trackerError ? "The body tracker isn't responding on this device" : "We can't see you yet"}
+                </p>
+                {trackerError && <p className="mt-0.5">Reload the page to try again, or use the timer for this exercise.</p>}
+                <p className="mt-0.5">
+                  Set the camera at about hip height and step back until your whole body is on screen, in good light.
+                </p>
+                {debug && <p className="mt-1.5 font-mono text-[10px] text-white/55">{diag}</p>}
+                <a href="/camera-check" className="mt-1.5 inline-block font-bold text-mint underline underline-offset-2">
+                  Still nothing? Run a camera check
+                </a>
+              </div>
+            )}
+            {ui.checks.length > 0 && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {ui.checks.map((c) => (
+                  <Pill key={c.id} tone={c.ok ? "ok" : "warn"} className="justify-center py-1.5">
+                    {c.ok ? "✓ " : ""}
+                    {c.label}
+                  </Pill>
+                ))}
+              </div>
+            )}
+            <p className="mt-2.5 text-center font-sans text-xs text-white/85">
+              {status === "calibrating" ? "Starting your first hold…" : config.setupHint}
             </p>
-            <p className="font-sans text-[11px] text-ink/55">
-              {isReps ? "Reps" : "Sets"} done
-            </p>
-          </div>
-          <div className="rounded-xl bg-paper px-2 py-2.5 text-center">
-            <p
-              className={`font-mono text-xl font-semibold ${
-                ui.form === null
-                  ? "text-ink/35"
-                  : ui.form >= 85
-                    ? "text-moss"
-                    : ui.form >= 60
-                      ? "text-amber"
-                      : "text-coral"
-              }`}
-            >
-              {ui.form === null ? "–" : ui.form}
-              {ui.form !== null && <span className="text-xs text-ink/45">%</span>}
-            </p>
-            <p className="font-sans text-[11px] text-ink/55">Form</p>
-          </div>
-          <div className="rounded-xl bg-paper px-2 py-2.5 text-center">
-            <p className="font-mono text-xl font-semibold text-pine">
-              {isReps ? ui.targetReps : ui.targetSec}
-              {!isReps && <span className="text-xs text-ink/50">s</span>}
-            </p>
-            <p className="font-sans text-[11px] text-ink/55">
-              {isReps ? "Target" : "Target hold"}
-            </p>
-          </div>
-        </div>
-
-        {ui.kneeAngleDeg !== null && (
-          <div className="mt-3 flex items-center justify-between font-mono text-xs text-ink/50">
-            <span>Knee angle</span>
-            <span>{Math.round(ui.kneeAngleDeg)}°</span>
-          </div>
+            {status === "lineup" && ui.lineupMs > LINEUP_ESCAPE_MS && (
+              <div className="mt-2 flex justify-center gap-5">
+                {/* Calibration needs a body to measure, so starting without
+                    one would hang on "Hold still". */}
+                {bodySeen && !noBodyHelp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      forceStartRef.current = true;
+                    }}
+                    className="font-sans text-xs font-bold text-white underline underline-offset-4"
+                  >
+                    Start anyway
+                  </button>
+                )}
+                {onUseTimer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopSpeaking();
+                      onUseTimer();
+                    }}
+                    className="font-sans text-xs font-bold text-white underline underline-offset-4"
+                  >
+                    Use the timer instead
+                  </button>
+                )}
+              </div>
+            )}
+          </>
         )}
 
-        <p className={`mt-3 rounded-xl px-3 py-2 font-sans text-sm ${cueClass}`}>{ui.message}</p>
+        {status === "tracking" && (
+          <>
+            <div className="mt-3">
+              <SetStrip
+                total={config.targetReps}
+                done={sets.slice(legBase)}
+                unit={unit}
+                liveSec={isReps ? null : ui.elapsedSec}
+                targetSec={isReps ? null : targetSec}
+                paused={ui.paused}
+                releasing={!isReps && ui.cue === "banked" && sets.length < config.targetReps}
+                restSec={ui.restSec}
+              />
+            </div>
+            {banner && (
+              <div
+                className="pointer-events-none absolute inset-x-6 top-[30%] z-30 rounded-3xl bg-white p-5 text-center text-ink shadow-[0_16px_40px_rgba(0,0,0,.35)]"
+                role="status"
+                aria-live="assertive"
+              >
+                <span
+                  className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full text-3xl font-extrabold text-white ${
+                    banner.partial ? "bg-[#E0905A]" : "bg-mint-deep"
+                  }`}
+                >
+                  {banner.partial ? "~" : "✓"}
+                </span>
+                <p className="mt-2 font-display text-2xl font-extrabold">{banner.title}</p>
+                <p className="mt-1 font-sans text-sm text-ink/65">{banner.detail}</p>
+              </div>
+            )}
+            <div className="mt-3 flex items-start justify-between">
+              <div className="flex flex-col gap-2">
+                <Pill tone={ui.restSec !== null || (ui.inPosition && !ui.paused) ? "ok" : "warn"} className="self-start">
+                  {ui.restSec !== null ? "Resting" : ui.paused ? "Paused" : ui.inPosition ? "✓ In position" : "Get into position"}
+                </Pill>
+                {reference && showRef && (
+                  <button type="button" onClick={() => setShowRef(false)} aria-label="Hide the reference clip" className="w-24">
+                    <ReferenceLoop clip={reference} compact className="aspect-[3/4] w-24 rounded-xl" />
+                  </button>
+                )}
+                {reference && !showRef && (
+                  <button type="button" onClick={() => setShowRef(true)} className="self-start">
+                    <Pill tone="glass">▶ Watch how</Pill>
+                  </button>
+                )}
+                {/* No filmed clip: show the animated demo in the same slot. */}
+                {!reference && getDemo(config.slug) && showRef && (
+                  <button type="button" onClick={() => setShowRef(false)} aria-label="Hide the demonstration" className="w-28 text-left">
+                    <ExerciseDemo slug={config.slug} compact />
+                  </button>
+                )}
+                {!reference && getDemo(config.slug) && !showRef && (
+                  <button type="button" onClick={() => setShowRef(true)} className="self-start">
+                    <Pill tone="glass">▶ Watch how</Pill>
+                  </button>
+                )}
+              </div>
+              <div className="rounded-full bg-white/92 p-0.5">
+                <Ring pct={ringPct} size={78} color={ui.inPosition && !ui.paused ? "#2FA67F" : "#D98A3A"}>
+                  {isReps ? (
+                    ui.reps
+                  ) : ui.cue === "banked" ? (
+                    "✓"
+                  ) : (
+                    <span className="flex flex-col items-center leading-none">
+                      <span>{ui.elapsedSec}s</span>
+                      <span className="mt-0.5 text-[9px] font-bold opacity-60">{ui.paused ? "paused" : `of ${targetSec}s`}</span>
+                    </span>
+                  )}
+                </Ring>
+              </div>
+            </div>
+            <div className="flex-1" />
+            <div className="rounded-[22px] bg-white/95 p-3.5 text-ink shadow-[0_8px_24px_rgba(0,0,0,.2)]">
+              <p className={`font-sans text-sm font-extrabold ${ui.restSec !== null ? "text-mint-deep" : messageColor}`} aria-live="polite">
+                {ui.message}
+              </p>
+              {ui.restSec !== null && (
+                <div className="mt-2 flex items-center gap-3">
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-chip">
+                    <div
+                      className="h-full rounded-full bg-mint-deep transition-all duration-300"
+                      style={{ width: `${((REST_SEC - ui.restSec) / REST_SEC) * 100}%` }}
+                    />
+                  </div>
+                  <span className="font-display text-lg font-extrabold">{ui.restSec}s</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      restUntilRef.current = 0;
+                    }}
+                    className="rounded-full bg-chip px-3 py-1.5 font-sans text-xs font-bold text-ink/70"
+                  >
+                    Skip rest
+                  </button>
+                </div>
+              )}
+              <div className="mt-2 flex justify-between font-sans text-[11px] text-ink/55">
+                <span>{lastSetLine}</span>
+                <span>
+                  {isReps
+                    ? `${ui.reps} / ${config.targetReps}`
+                    : ui.cue === "banked"
+                      ? "Release"
+                      : `Hold ${Math.min(ui.elapsedSec, targetSec)} / ${targetSec}s`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStatus("done")}
+                className="mt-3 w-full rounded-full bg-chip py-2.5 font-sans text-xs font-bold text-ink/70"
+              >
+                {ui.reps > 0 ? "Finish" : "Stop"}
+              </button>
+            </div>
+          </>
+        )}
 
-        <button
-          type="button"
-          onClick={endSession}
-          className="mt-4 flex w-full items-center justify-center rounded-xl bg-amber py-3 font-sans text-sm font-semibold text-ink transition hover:opacity-90"
-        >
-          {finishLabel ?? "End session & save"}
-        </button>
+        {needsTap && (status === "lineup" || status === "loading-model") && (
+          <button
+            type="button"
+            onClick={() => {
+              videoRef.current?.play().then(() => setNeedsTap(false)).catch(() => {});
+            }}
+            className={`${btnPrimary} absolute inset-x-6 top-1/2 -translate-y-1/2`}
+          >
+            Tap to start the camera
+          </button>
+        )}
+
+        {status === "done" && (
+          <div className="flex flex-1 flex-col justify-end">
+            <div className="rounded-[26px] bg-white p-5 text-ink">
+              <p className="font-display text-2xl font-extrabold">
+                {ui.reps >= config.targetReps ? "Nice work." : ui.reps > 0 ? "Here's what you did." : "Nothing counted yet."}
+              </p>
+              <p className="mt-1 font-sans text-sm text-ink/60">
+                {ui.reps} of {config.targetReps} {isReps ? "reps" : "sets"}
+                {ui.partials ? `, ${ui.partials} partial` : ""}.
+              </p>
+              {sets.length > 0 && (
+                <ul className="mt-3 max-h-48 space-y-1.5 overflow-auto">
+                  {sets.map((s, i) => (
+                    <li key={i} className="flex items-center justify-between rounded-xl bg-chip px-3 py-2 font-sans text-xs">
+                      <span className="font-bold">
+                        {unit} {i + 1}
+                        {s.partial ? " · partial" : ""}
+                      </span>
+                      <span className="text-ink/60">
+                        {!isReps && `held ${Math.round(s.heldMs / 1000)}s · `}form {s.form ?? "–"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button type="button" onClick={save} className={`${btnPrimary} mt-4`}>
+                {onFinish ? "Save and continue" : "Save"}
+              </button>
+              {ui.reps < config.targetReps && (
+                <button
+                  type="button"
+                  onClick={() => setStatus("tracking")}
+                  className="mt-3 w-full font-sans text-xs font-bold text-ink/55"
+                >
+                  Keep going
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -724,22 +1664,20 @@ function renderSkeleton(
   canvas: HTMLCanvasElement,
   landmarks: NormalizedLandmark[],
   side: "left" | "right" | null,
-  cue: HoldCue | RepCue,
+  good: boolean,
 ) {
   const w = canvas.width;
   const h = canvas.height;
   const toXY = (p: NormalizedLandmark) => ({ x: p.x * w, y: p.y * h });
+  const line = "#34D3A0";
+  const active = good ? "#34D3A0" : "#F2A93B";
 
-  const neutral = "#F5F3EDaa";
-  const activeColor =
-    cue === "banked" ? "#4B7A63" : cue === "nearly" ? "#D98A3A" : cue === "released-early" ? "#BE4B3C" : "#1C332B";
-
-  const indices =
+  const indices: number[] =
     side === "left"
-      ? { hip: LANDMARK.leftHip, knee: LANDMARK.leftKnee, ankle: LANDMARK.leftAnkle }
+      ? [LANDMARK.leftHip, LANDMARK.leftKnee, LANDMARK.leftAnkle]
       : side === "right"
-        ? { hip: LANDMARK.rightHip, knee: LANDMARK.rightKnee, ankle: LANDMARK.rightAnkle }
-        : null;
+        ? [LANDMARK.rightHip, LANDMARK.rightKnee, LANDMARK.rightAnkle]
+        : [];
 
   const connections: [number, number][] = [
     [11, 12], [11, 23], [12, 24], [23, 24],
@@ -748,17 +1686,15 @@ function renderSkeleton(
     [27, 29], [29, 31], [28, 30], [30, 32],
   ];
 
-  ctx.lineWidth = 3;
+  const scale = Math.max(1, w / 640);
   ctx.lineCap = "round";
   for (const [a, b] of connections) {
     const p1 = landmarks[a];
     const p2 = landmarks[b];
-    if (!p1 || !p2) continue;
-    const isActiveLeg =
-      indices !== null &&
-      (a === indices.hip || a === indices.knee || a === indices.ankle) &&
-      (b === indices.hip || b === indices.knee || b === indices.ankle);
-    ctx.strokeStyle = isActiveLeg ? activeColor : neutral;
+    if (!p1 || !p2 || visibilityOf(p1) < 0.5 || visibilityOf(p2) < 0.5) continue;
+    const isActive = indices.includes(a) && indices.includes(b);
+    ctx.strokeStyle = isActive ? active : line;
+    ctx.lineWidth = (isActive ? 5 : 3) * scale;
     const { x: x1, y: y1 } = toXY(p1);
     const { x: x2, y: y2 } = toXY(p2);
     ctx.beginPath();
@@ -768,11 +1704,15 @@ function renderSkeleton(
   }
 
   landmarks.forEach((lm, i) => {
+    if (i < 11 || visibilityOf(lm) < 0.5) return;
     const { x, y } = toXY(lm);
-    const isActive = indices !== null && (i === indices.hip || i === indices.knee || i === indices.ankle);
-    ctx.fillStyle = isActive ? activeColor : neutral;
+    const isActive = indices.includes(i);
     ctx.beginPath();
-    ctx.arc(x, y, isActive ? 6 : 5, 0, Math.PI * 2);
+    ctx.arc(x, y, (isActive ? 6 : 4) * scale, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff";
     ctx.fill();
+    ctx.lineWidth = 2 * scale;
+    ctx.strokeStyle = isActive ? active : line;
+    ctx.stroke();
   });
 }

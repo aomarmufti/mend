@@ -1,5 +1,5 @@
 import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
-import { LANDMARK, jointAngle, type Point, type Side } from "@/components/coach/poseMath";
+import { LANDMARK, analyseFrame, jointAngle, type Point, type Side } from "@/components/coach/poseMath";
 
 /**
  * Generic pure logic for "get into position and hold" exercises (stretches),
@@ -18,12 +18,15 @@ export interface HoldTracker {
   phase: HoldPhase;
   holdStartedAt: number | null;
   lastInPositionAt: number | null;
+  /** Time spent out of position during this hold that did not count towards it. */
+  pausedMs?: number;
 }
 
 export const initialHoldTracker: HoldTracker = {
   phase: "seeking",
   holdStartedAt: null,
   lastInPositionAt: null,
+  pausedMs: 0,
 };
 
 export interface HoldConfig {
@@ -31,6 +34,13 @@ export interface HoldConfig {
   minHoldMs: number;
   /** How long a momentary drop-out (sensor jitter, a shifted hand) is forgiven before the hold resets. */
   graceMs: number;
+  /**
+   * After the grace window, how long the timer waits, frozen, for the person to get
+   * back into position before the hold is given up. Time out of position does not
+   * count, but a readjustment does not wipe out what was already held. Zero means
+   * no pause: the hold ends as soon as the grace window does.
+   */
+  pauseMs?: number;
   /** How far out from minHoldMs the "nearly there" cue starts. */
   nearlyThereMs: number;
   /**
@@ -51,7 +61,13 @@ export interface HoldConfig {
 
 export const DEFAULT_HOLD_CONFIG: HoldConfig = {
   minHoldMs: 15_000,
-  graceMs: 600,
+  // A second, up from 0.6. Real readings from a phone dip out of position for the
+  // odd half-second without the person having moved; forgiving that costs nothing,
+  // because a hold only banks credit for the time actually spent in position.
+  graceMs: 1_000,
+  // Then up to four more seconds of pause before a hold is given up, so shifting
+  // position or recovering from a wobble keeps what has been held so far.
+  pauseMs: 4_000,
   nearlyThereMs: 3_000,
   // A third of the target. Long enough that a stumble or a readjustment is
   // not a set; short enough that genuine effort is not thrown away.
@@ -64,6 +80,7 @@ export type HoldCue =
   | "nearly" // in position, within nearlyThereMs of the target
   | "banked" // this hold has reached the target (fires once, then continues to report "banked" while still held)
   | "banked-partial" // came out early, but held long enough to count as a short set
+  | "paused" // out of position for longer than the grace window: the timer is waiting
   | "released-early"; // dropped out before holding long enough to count at all
 
 export interface HoldResult {
@@ -74,6 +91,8 @@ export interface HoldResult {
   repBanked: boolean;
   /** True when the banked set was short of the target. */
   partial: boolean;
+  /** True while the timer is frozen waiting for the person to come back. */
+  paused?: boolean;
   /** Duration actually held, on the frame a set banks. Zero otherwise. */
   bankedMs: number;
   cue: HoldCue;
@@ -96,18 +115,28 @@ export function trackHold(
   now: number,
   config: HoldConfig = DEFAULT_HOLD_CONFIG,
 ): HoldResult {
+  const pauseMs = config.pauseMs ?? 0;
+  const pausedBefore = tracker.pausedMs ?? 0;
+
   if (inPosition) {
     if (tracker.phase === "seeking") {
       const started: HoldTracker = {
         phase: "holding",
         holdStartedAt: now,
         lastInPositionAt: now,
+        pausedMs: 0,
       };
       return { tracker: started, elapsedMs: 0, repBanked: false, partial: false, bankedMs: 0, cue: "holding" };
     }
 
-    const elapsed = now - (tracker.holdStartedAt ?? now);
-    const updated: HoldTracker = { ...tracker, lastInPositionAt: now };
+    // Coming back after a gap: the part beyond the grace window was a pause and did not count.
+    let pausedMs = pausedBefore;
+    if (tracker.phase === "holding" && tracker.lastInPositionAt !== null) {
+      const gap = now - tracker.lastInPositionAt;
+      if (gap > config.graceMs) pausedMs += gap - config.graceMs;
+    }
+    const elapsed = Math.max(0, now - (tracker.holdStartedAt ?? now) - pausedMs);
+    const updated: HoldTracker = { ...tracker, lastInPositionAt: now, pausedMs };
 
     if (tracker.phase === "holding" && elapsed >= config.minHoldMs) {
       return {
@@ -138,10 +167,11 @@ export function trackHold(
   }
 
   const lastSeen = tracker.lastInPositionAt ?? now;
-  if (now - lastSeen < config.graceMs) {
-    // Within the grace window — treat as still holding rather than reset on
-    // a single dropped or misread frame.
-    const elapsed = now - (tracker.holdStartedAt ?? now);
+  const sinceLast = now - lastSeen;
+  if (sinceLast < config.graceMs) {
+    // Within the grace window: treat as still holding rather than reset on a
+    // single dropped or misread frame.
+    const elapsed = Math.max(0, now - (tracker.holdStartedAt ?? now) - pausedBefore);
     return {
       tracker,
       elapsedMs: elapsed,
@@ -152,11 +182,18 @@ export function trackHold(
     };
   }
 
-  // Grace expired — genuinely out of position.
+  // Past the grace window, and the person is mid-hold: freeze the timer and wait a little
+  // for them to get back, rather than throwing away what they have already held.
+  if (tracker.phase === "holding" && sinceLast < config.graceMs + pauseMs) {
+    const frozen = Math.max(0, lastSeen + config.graceMs - (tracker.holdStartedAt ?? lastSeen) - pausedBefore);
+    return { tracker, elapsedMs: frozen, repBanked: false, partial: false, bankedMs: 0, paused: true, cue: "paused" };
+  }
+
+  // Genuinely out of position.
   const gaveUpEarly = tracker.phase === "holding";
   // Measure to the last frame actually in position, not to now: the grace
   // window is forgiveness for a dropped reading, not extra credit.
-  const heldFor = Math.max(0, lastSeen - (tracker.holdStartedAt ?? lastSeen));
+  const heldFor = Math.max(0, lastSeen - (tracker.holdStartedAt ?? lastSeen) - pausedBefore);
 
   if (gaveUpEarly && heldFor >= config.minPartialMs) {
     return {
@@ -261,6 +298,14 @@ export type HoldSignal =
   | {
       kind: "splitStance";
       backKneeMin: number;
+      /**
+       * How far apart the feet must be, as a fraction of torso length.
+       *
+       * Body-relative, not frame-relative: a stance measured as a fraction of
+       * the frame shrinks as the user steps back from the camera, so a
+       * frame-relative threshold silently encodes the distance it was filmed
+       * at and rejects the same correct stretch performed further away.
+       */
       minSeparation: number;
       /** Lunges also need the FRONT knee bent, not just the back leg straight. */
       frontKneeMax?: number;
@@ -273,6 +318,16 @@ export type HoldSignal =
    * is what "one foot off the floor" actually means.
    */
   | { kind: "singleLegStance"; minAnkleGap: number }
+  /**
+   * A single-leg squat: one foot clear of the floor AND the planted knee
+   * bent. It is `singleLegStance` plus a knee band on the standing leg, read
+   * together, because either half alone is a different movement — a bend with
+   * both feet down is a mini squat, and a lifted foot with a straight leg is a
+   * balance hold. The guidance sets no depth ("only go as deep as you can
+   * control"), so `standingKneeMax` is a floor for "this was a real bend", not
+   * a target to reach.
+   */
+  | { kind: "singleLegSquat"; minAnkleGap: number; standingKneeMax: number }
   /**
    * Angle between the two legs at the hips — a hip abduction. Needs the
    * front-on framing the exercise is filmed in; side-on, the lifting leg
@@ -293,7 +348,14 @@ export type HoldSignal =
    * side it rises to between -0.48 and -0.39, so a ceiling around -0.52
    * separates the two with margin at both ends.
    */
-  | { kind: "kneeRoll"; maxKneeHeight: number };
+  | { kind: "kneeRoll"; maxKneeHeight: number }
+  /**
+   * The heel slide: lying side-on, heel drawn toward the bottom while the
+   * lower back stays flat. Scored by poseMath's depth and pelvis checks (the
+   * original reference implementation), against the resting hip height
+   * captured during calibration. In position means both checks are good.
+   */
+  | { kind: "heelSlide" };
 
 /**
  * How far outside a target a reading can drift before quality reads zero.
@@ -358,10 +420,16 @@ export interface SignalReading {
   side: Side | null;
   kneeAngle: number | null;
   hipAngle: number | null;
+  /**
+   * What to change, in words, when the reading is short of the target. Shown
+   * live while the user is getting into position. Absent when nothing needs
+   * correcting.
+   */
+  hint?: string;
 }
 
-function visible(p: NormalizedLandmark | undefined): p is NormalizedLandmark {
-  return !!p && (typeof p.visibility !== "number" || p.visibility >= 0.5);
+function visible(p: NormalizedLandmark | undefined, min = 0.5): p is NormalizedLandmark {
+  return !!p && (typeof p.visibility !== "number" || p.visibility >= min);
 }
 
 function correct(p: NormalizedLandmark, aspect: number): Point {
@@ -387,6 +455,7 @@ export function legAngles(
   landmarks: NormalizedLandmark[],
   side: Side,
   aspect: number,
+  minVisibility = 0.5,
 ): LegAngles | null {
   const i =
     side === "left"
@@ -397,7 +466,14 @@ export function legAngles(
   const hip = landmarks[i.hip];
   const knee = landmarks[i.knee];
   const ankle = landmarks[i.ankle];
-  if (!visible(shoulder) || !visible(hip) || !visible(knee) || !visible(ankle)) return null;
+  if (
+    !visible(shoulder, minVisibility) ||
+    !visible(hip, minVisibility) ||
+    !visible(knee, minVisibility) ||
+    !visible(ankle, minVisibility)
+  ) {
+    return null;
+  }
 
   return {
     side,
@@ -418,12 +494,36 @@ export function evaluateSignal(
   signal: HoldSignal,
   baselines: { left: number | null; right: number | null },
   torsoLength: number | null,
+  hipBaselines: { left: number | null; right: number | null } = { left: null, right: null },
 ): SignalReading | null {
+  if (signal.kind === "heelSlide") {
+    const preliminary = analyseFrame(landmarks, aspect, null);
+    if (!preliminary) return null;
+    const hipBaseline = hipBaselines[preliminary.side];
+    const frame = hipBaseline === null ? preliminary : analyseFrame(landmarks, aspect, hipBaseline);
+    if (!frame) return null;
+    return {
+      inPosition: frame.inGoodZone,
+      quality: frame.matchPct,
+      side: frame.side,
+      kneeAngle: frame.kneeAngleDeg,
+      hipAngle: null,
+      hint: frame.inGoodZone ? undefined : frame.caption,
+    };
+  }
+
   const legs = [legAngles(landmarks, "left", aspect), legAngles(landmarks, "right", aspect)].filter(
     (l): l is LegAngles => l !== null,
   );
 
   if (signal.kind === "jointBand") {
+    // A hand gripping the ankle (quad stretch) or a limb partly behind the body
+    // drops that joint to 0.3 to 0.5 confidence. Reading nothing there was read
+    // as "out of position" a second later, so the hold kept pausing mid-stretch.
+    // The angle is still a good estimate at that confidence, so use it.
+    const legs = [legAngles(landmarks, "left", aspect, 0.25), legAngles(landmarks, "right", aspect, 0.25)].filter(
+      (l): l is LegAngles => l !== null,
+    );
     if (legs.length === 0) return null;
     const matching = legs.find((l) => within(l.knee, signal.knee) && within(l.hip, signal.hip));
     const chosen = matching ?? legs[0];
@@ -439,6 +539,7 @@ export function evaluateSignal(
       side: chosen.side,
       kneeAngle: chosen.knee,
       hipAngle: chosen.hip,
+      hint: matching ? undefined : jointBandHint(chosen, signal.knee, signal.hip),
     };
   }
 
@@ -448,6 +549,7 @@ export function evaluateSignal(
     if (!lifted) return null;
     const leg = legs.find((l) => l.side === lifted.side);
     return {
+      hint: lifted.lift >= signal.minLift ? undefined : "Draw your knee a little closer to your chest.",
       inPosition: lifted.lift >= signal.minLift,
       quality: atLeastScore(lifted.lift, signal.minLift, RATIO_TOLERANCE),
       side: lifted.side,
@@ -477,6 +579,7 @@ export function evaluateSignal(
     const height = (kneeY - hipY) / torsoLength;
     const leg = legs[0] ?? null;
     return {
+      hint: height >= signal.maxKneeHeight ? undefined : "Let both knees roll a little further to one side.",
       inPosition: height >= signal.maxKneeHeight,
       quality: atLeastScore(height, signal.maxKneeHeight, RATIO_TOLERANCE),
       side: leg?.side ?? null,
@@ -499,11 +602,43 @@ export function evaluateSignal(
     const standingSide: Side = liftedSide === "left" ? "right" : "left";
     const standing = legs.find((l) => l.side === standingSide);
     return {
+      hint: Math.abs(gap) >= signal.minAnkleGap ? undefined : "Lift one foot clearly off the floor.",
       inPosition: Math.abs(gap) >= signal.minAnkleGap,
       quality: atLeastScore(Math.abs(gap), signal.minAnkleGap, RATIO_TOLERANCE),
       side: standingSide,
       kneeAngle: standing?.knee ?? null,
       hipAngle: standing?.hip ?? null,
+    };
+  }
+
+  if (signal.kind === "singleLegSquat") {
+    if (torsoLength === null) return null;
+    const left = landmarks[LANDMARK.leftAnkle];
+    const right = landmarks[LANDMARK.rightAnkle];
+    if (!visible(left) || !visible(right)) return null;
+    const gap = Math.abs(right.y - left.y) / torsoLength;
+    const standingSide: Side = right.y - left.y >= 0 ? "right" : "left";
+    // The planted leg's knee is the one that has to bend. If its chain is not
+    // confidently seen we cannot tell a squat from a balance hold, so this
+    // reads as unreadable rather than guessing.
+    const standing = legs.find((l) => l.side === standingSide);
+    if (!standing) return null;
+    const lifted = gap >= signal.minAnkleGap;
+    const bent = standing.knee <= signal.standingKneeMax;
+    return {
+      hint: !lifted
+        ? "Lift one foot clearly off the floor."
+        : !bent
+          ? "Hips back, then bend your standing knee a little more."
+          : undefined,
+      inPosition: lifted && bent,
+      quality: Math.min(
+        atLeastScore(gap, signal.minAnkleGap, RATIO_TOLERANCE),
+        bandScore(standing.knee, { max: signal.standingKneeMax }, ANGLE_TOLERANCE),
+      ),
+      side: standingSide,
+      kneeAngle: standing.knee,
+      hipAngle: standing.hip,
     };
   }
 
@@ -527,6 +662,7 @@ export function evaluateSignal(
       ? legs.reduce((a, b) => (a.ankle.y <= b.ankle.y ? a : b))
       : null;
     return {
+      hint: separation >= signal.minAngle ? undefined : "Lift the top leg a little higher.",
       inPosition: separation >= signal.minAngle,
       quality: atLeastScore(separation, signal.minAngle, ANGLE_TOLERANCE),
       side: top?.side ?? null,
@@ -544,8 +680,15 @@ export function evaluateSignal(
   const leftAnkle = landmarks[LANDMARK.leftAnkle];
   const rightAnkle = landmarks[LANDMARK.rightAnkle];
   if (!visible(leftAnkle) || !visible(rightAnkle) || legs.length === 0) return null;
+  if (torsoLength === null) return null;
 
-  const separation = Math.abs(leftAnkle.x - rightAnkle.x) * aspect;
+  // Divided by torso length, like every other ratio signal here. Measured in
+  // the frame alone this was the one threshold that moved with the user's
+  // distance from the camera: a held calf stretch filmed head-to-toe reads
+  // 0.12-0.16 of the frame, but the same stretch two steps further back reads
+  // under 0.10 and was rejected outright. That is the "sometimes works"
+  // failure — the stretch was right and the yardstick was wrong.
+  const separation = (Math.abs(leftAnkle.x - rightAnkle.x) * aspect) / torsoLength;
   // The back leg is the straighter one. If only the front leg is readable its
   // knee is bent, so this reads as out of position — a false negative rather
   // than a false pass, which is the safe way round to be wrong.
@@ -564,7 +707,16 @@ export function evaluateSignal(
       ? 100
       : bandScore(front.knee, { max: signal.frontKneeMax }, ANGLE_TOLERANCE),
   );
+  const hint =
+    separation < signal.minSeparation
+      ? "Step your back foot further behind you."
+      : back.knee < signal.backKneeMin
+        ? "Straighten your back leg and keep the heel down."
+        : !frontOk
+          ? "Bend your front knee a little more."
+          : undefined;
   return {
+    hint,
     inPosition:
       separation >= signal.minSeparation &&
       back.knee >= signal.backKneeMin &&
@@ -574,6 +726,15 @@ export function evaluateSignal(
     kneeAngle: back.knee,
     hipAngle: back.hip,
   };
+}
+
+function jointBandHint(leg: LegAngles, knee?: AngleBand, hip?: AngleBand): string | undefined {
+  if (knee?.max !== undefined && leg.knee > knee.max) return "Bend your knee further.";
+  if (knee?.min !== undefined && leg.knee < knee.min) return "Straighten your knee a little more.";
+  if (hip?.max !== undefined && leg.hip > hip.max) return "Bring your knees closer to your chest.";
+  if (hip?.min !== undefined && leg.hip < hip.min) return "Keep your thigh in line with your body, knee pointing down.";
+  if (hip?.max !== undefined || hip?.min !== undefined) return "Adjust how far your thigh is from your body.";
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -586,7 +747,7 @@ export function evaluateSignal(
  * confidence threshold; short enough that walking out of frame mid-hold
  * cannot bank a rep the user never earned.
  */
-export const UNREADABLE_GRACE_MS = 1_000;
+export const UNREADABLE_GRACE_MS = 2_000;
 
 export interface ReadabilityTracker {
   lastInPosition: boolean;
@@ -608,6 +769,26 @@ export const initialReadability: ReadabilityTracker = {
  * grace period, then falls back to out-of-position so an unreadable camera
  * can never quietly complete a rep.
  */
+/**
+ * Once a hold has started, a reading just outside the target still counts as being
+ * in it. Without this the position is a hard cut-off: someone easing a few degrees
+ * past the edge of the band, or swaying a little as the stretch settles, was marked
+ * as having let go and their timer reset, even though they were plainly still doing
+ * the exercise. Getting in still needs the real target; staying in has a margin.
+ *
+ * `quality` is the 0 to 100 grade each signal reports. 100 is comfortably inside and
+ * it falls away outside the band, so this allows roughly 12 degrees of slack on an
+ * angle band, and a small slice of the tolerance on a threshold.
+ */
+export const STAY_QUALITY = 60;
+
+export function holdWithMargin(reading: SignalReading | null, holding: boolean): SignalReading | null {
+  if (reading && holding && !reading.inPosition && reading.quality >= STAY_QUALITY) {
+    return { ...reading, inPosition: true };
+  }
+  return reading;
+}
+
 export function resolveInPosition(
   tracker: ReadabilityTracker,
   reading: SignalReading | null,
