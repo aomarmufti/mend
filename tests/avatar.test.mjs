@@ -27,11 +27,18 @@ const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
 check('a figure is built from a visible torso', a !== null, '');
 check('no torso, no figure', retarget(Array.from({ length: 33 }, () => ({ x: 0, y: 0, z: 0, visibility: 0 })), W, H, null) === null, '');
-check('thigh length is the same fraction of the torso for any build',
-  Math.abs(dist(a.hp[0], a.knee[0]) / a.torso - BODY.thigh) < 0.01 && Math.abs(dist(b.hp[0], b.knee[0]) / b.torso - BODY.thigh) < 0.01,
-  `${dist(a.hp[0], a.knee[0]) / a.torso} ${dist(b.hp[0], b.knee[0]) / b.torso}`);
-check('upper arm and shin follow the same proportions',
-  Math.abs(dist(a.sh[0], a.elbow[0]) / a.torso - BODY.upperArm) < 0.01 && Math.abs(dist(a.knee[0], a.ankle[0]) / a.torso - BODY.shin) < 0.01, '');
+const within = (d, torso, std) => d / torso >= 0.5 * std - 1e-6 && d / torso <= 1.35 * std + 1e-6;
+check('every limb keeps a believable length for any build',
+  [a, b].every((r) => within(dist(r.hp[0], r.knee[0]), r.torso, BODY.thigh) && within(dist(r.sh[0], r.elbow[0]), r.torso, BODY.upperArm) && within(dist(r.knee[0], r.ankle[0]), r.torso, BODY.shin)),
+  '');
+check('a limb that is not foreshortened keeps the standard proportions',
+  (() => { const lm = person(1); const r = retarget(lm, W, H, null); return Math.abs(dist(r.hp[0], r.knee[0]) / r.torso - BODY.thigh) < 0.5 * BODY.thigh; })(), '');
+check('a limb follows the measured length, so the figure sits on the person', (() => {
+  const lm = person(1); const base = retarget(lm, W, H, null);
+  const longer = person(1); longer[25].y += 0.04; longer[27].y += 0.04;
+  const r = retarget(longer, W, H, null);
+  return dist(r.hp[0], r.knee[0]) > dist(base.hp[0], base.knee[0]);
+})(), '');
 check('head sits above the shoulders', a.head.y < a.shoulder.y, '');
 check('an unseen arm hangs down instead of vanishing', (() => {
   const lm = person(1); lm[13].visibility = 0; lm[15].visibility = 0;
