@@ -1,0 +1,90 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Azeem Omar-Mufti – CV</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Carlito,Calibri,sans-serif;font-size:9.5pt;line-height:1.25;color:#1a1a1a;padding:8mm 12mm 6mm}
+h1{font-size:23pt;letter-spacing:.2px;font-weight:700;text-align:center;color:#0b2a4a;line-height:1.1}
+.contact{text-align:center;font-size:9.3pt;margin:3px 0 5px;color:#333}
+.contact span+span:before{content:"|";margin:0 7px;color:#999}
+.summary{margin:4px 0 2px;text-align:justify}
+h2{font-size:10.4pt;text-transform:uppercase;letter-spacing:1.3px;color:#0b2a4a;border-bottom:1.1px solid #0b2a4a;margin:6px 0 3px;padding-bottom:1px}
+.row{display:flex;justify-content:space-between;align-items:baseline}
+.org{font-weight:700;font-size:10.3pt}
+.role{font-style:italic;color:#333}
+.date,.loc{color:#444;font-size:9.3pt}
+.tech{color:#0b2a4a;font-weight:600;font-size:9.2pt}
+.entry{margin-bottom:4px}
+ul{margin:1px 0 0 14px}
+li{margin-bottom:1.2px;padding-left:1px}
+b{font-weight:700}
+.skills p{margin-bottom:1.5px}
+.skills b{color:#0b2a4a}
+</style></head><body>
+
+<h1>Azeem Omar-Mufti</h1>
+<div class="contact"><span>London, UK</span><span>+44 7950 239982</span><span>AzeemOmar-Mufti@outlook.com</span><span>linkedin.com/in/aomufti</span><span>github.com/aomarmufti</span></div>
+
+<p class="summary"><b>AI &amp; Data Technology Consultant (EY)</b> and founder who builds as well as advises: from Databricks/Azure pipelines and £300bn+ procurement dashboards, to a computer-vision physiotherapy app and a PostgreSQL-backed CRM. First-class Mathematics graduate with strong Python, ML and product instincts, comfortable taking an idea from user problem to shipped, measurable product.</p>
+
+<h2>Experience</h2>
+<div class="entry">
+ <div class="row"><span class="org">Ernst &amp; Young (EY) <span class="role" style="font-weight:400">— Technology Consultant, AI &amp; Data</span></span><span class="date">Sep 2022 – Present · London, UK</span></div>
+ <ul>
+  <li>Led design and prototyping of an <b>AI Arabic vocabulary test</b> and demoed it to the CEO of a leading Jordanian EdTech app, targeting up to <b>25% engagement uplift</b></li>
+  <li>Built the <b>API integration between Databricks and Workiva</b> for a public-sector client; owned QA testing and trained the client team to run pipelines on <b>Azure (ADLS, ADF)</b>; delivery led to a <b>£360k contract extension</b></li>
+  <li><b>Data Delivery Lead</b>: owned MVP and delivery of two <b>R Shiny</b> dashboards visualising <b>£300bn+</b> of public procurement spend, engineering the transformation logic in <b>Python (pandas)</b> on a Databricks pipeline</li>
+  <li>Advised a MENA client on <b>AI governance tooling</b>, working with the lead cloud architect to improve data quality controls across data warehouses</li>
+  <li>Built the business case for an <b>HR chatbot (LLM) automation</b> use case and presented <b>£67M+ potential cost savings</b> to partners across UK higher education</li>
+ </ul>
+</div>
+<div class="entry">
+ <div class="row"><span class="org">Tutorvise <span class="role" style="font-weight:400">— Founder</span></span><span class="date">Jan 2021 – Present · Reading, UK</span></div>
+ <ul>
+  <li>Founded and scaled an online GCSE &amp; A-Level tuition business (ages 12–18): <b>1,000+ hours</b> delivered, <b>12+ tutors</b> recruited and mentored, A*/A outcomes incl. admissions to LSE and KCL</li>
+  <li>Built the website (JavaScript/HTML/CSS) with <b>Stripe</b> payments; the operational pain points here led to building <b>Seeds</b> (below)</li>
+ </ul>
+</div>
+<div class="entry">
+ <div class="row"><span class="org">Deloitte <span class="role" style="font-weight:400">— Intern</span></span><span class="date">Jun – Jul 2021 · London, UK</span></div>
+ <ul><li>Evaluated AI/ML automation approaches to streamline tax computation for S&amp;P 500 clients</li></ul>
+</div>
+
+<h2>Projects</h2>
+<div class="entry">
+ <div class="row"><span><span class="org">Reknit</span> <span class="role">— AI physiotherapy app (computer vision)</span></span><span class="tech">Next.js · TypeScript · MediaPipe · Tailwind</span></div>
+ <ul>
+  <li>Built a rehab app for patellofemoral pain, delivering an <b>8-exercise NHS-derived programme</b> with condition-led onboarding, pain/adherence tracking and an AKPS function-score progress view</li>
+  <li>Real-time <b>AI form coach</b>: <b>pose estimation</b> (MediaPipe landmarks) on the webcam feed, turned into joint-angle <b>features</b> that drive rep counting, hold timers, a live <b>0–100 form score</b> and spoken cues</li>
+  <li><b>Data &amp; modelling rigour:</b> corrected landmark distortion from non-square frames (up to <b>16° angle error</b>); replaced pass/fail rules with <b>graded scoring</b>; applied visibility filtering, <b>temporal smoothing</b> and a calibrated baseline for noisy, real-world input</li>
+  <li><b>Calibration pipeline:</b> built a harness that replays filmed footage through the production model and exports per-frame signals to CSV, so thresholds are set from <b>measured data, not guesses</b>; covered by automated tests</li>
+  <li>Inference runs <b>fully on-device</b> (WASM, GPU with CPU fallback) so no video leaves the user's device: <b>privacy-by-design</b> for health data.</li>
+ </ul>
+</div>
+<div class="entry">
+ <div class="row"><span><span class="org">Seeds</span> <span class="role">— CRM platform for tutoring businesses</span></span><span class="tech">PostgreSQL · REST APIs · Stripe</span></div>
+ <ul>
+  <li>Product owner and <b>full-stack/back-end developer</b>: turned first-hand pain points from running a 12-tutor business into a CRM covering students, tutors, lessons, payments and communication</li>
+  <li>Designed and provisioned the <b>PostgreSQL relational schema</b> and the API layer behind it; modelled entities, relationships and <b>data access rules</b> for multi-user use</li>
+ </ul>
+</div>
+<div class="entry">
+ <div class="row"><span><span class="org">Book Recommendation Engine</span> <span class="role">— NLP recommender system</span></span><span class="tech">Python · scikit-learn · Streamlit</span></div>
+ <ul><li>Content-based recommender (<b>TF-IDF + cosine similarity</b>) over a <b>11,000+ book</b> dataset: text cleaning, deduplication and feature extraction; ~80% match accuracy; deployed as a real-time Streamlit app</li></ul>
+</div>
+
+<h2>Education</h2>
+<div class="row"><span><span class="org">King's College London</span> <span class="role">— BSc Mathematics with Management &amp; Finance, First Class Honours (73%)</span></span><span class="date">Sep 2019 – Aug 2022</span></div>
+<div style="margin-left:14px;margin-top:1px">Python for Numerical Methods · Statistical Modelling (R) · Econometrics (Stata)</div>
+
+<h2>Skills &amp; Certifications</h2>
+<div class="skills">
+ <p><b>Data science &amp; ML:</b> Python, pandas, NumPy, scikit-learn, PyTorch, XGBoost, Random Forests, NLP (TF-IDF), LLMs/RAG, computer vision (pose estimation), feature engineering, A/B testing, model evaluation &amp; calibration, R, Stata</p>
+ <p><b>Data engineering &amp; cloud:</b> PostgreSQL, SQL, Databricks, Azure (ADLS, ADF), data pipeline design, REST API design, Docker, Flask, MLOps, Git/GitHub</p>
+ <p><b>Product &amp; BI:</b> MVP scoping &amp; delivery, user research, stakeholder/exec presentation, business cases, Power BI, R Shiny, Streamlit, Matplotlib</p>
+ <p><b>Web:</b> TypeScript, JavaScript, React, Next.js, Tailwind CSS, HTML/CSS</p>
+ <p><b>Certifications:</b> Microsoft Azure Fundamentals (AZ-900) · Databricks Fundamentals · DataCamp MLOps</p>
+</div>
+
+<h2>Interests &amp; Languages</h2>
+<p><b>Languages:</b> English (native), Urdu/Hindi (fluent), Arabic (intermediate) &nbsp;·&nbsp; <b>Community:</b> raised £1,300+ to sponsor 3 Syrian orphans; half-marathon raising £500+ for Medical Aid for Palestinians &nbsp;·&nbsp; <b>Chess:</b> Berkshire team, GigaFinals finalist &nbsp;·&nbsp; Football, cricket, swimming, podcast hosting</p>
+</body></html>
