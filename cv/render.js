@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- standalone CV render script, run with plain node */
 const {chromium}=require('playwright');
 (async()=>{const b=await chromium.launch();const p=await b.newPage();
 await p.goto('file://'+process.cwd()+'/cv.html');
