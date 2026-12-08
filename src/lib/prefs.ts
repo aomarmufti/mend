@@ -17,6 +17,8 @@ export interface Prefs {
   voice: boolean;
   sound: boolean;
   haptics: boolean;
+  /** Speak form corrections during the camera coach (needs `voice`). */
+  corrections: boolean;
   /** Speech rate multiplier, 0.8 to 1.3. */
   voiceSpeed: number;
   /** Show an avatar in the coach instead of the camera picture and skeleton. */
@@ -24,7 +26,7 @@ export interface Prefs {
   look: AvatarLook;
 }
 
-export const DEFAULT_PREFS: Prefs = { voice: true, sound: true, haptics: true, voiceSpeed: 1, avatar: false, look: DEFAULT_LOOK };
+export const DEFAULT_PREFS: Prefs = { voice: true, sound: true, haptics: true, corrections: true, voiceSpeed: 1, avatar: false, look: DEFAULT_LOOK };
 
 export function readPrefs(): Prefs {
   try {
@@ -36,6 +38,7 @@ export function readPrefs(): Prefs {
       voice: p.voice !== false,
       sound: p.sound !== false,
       haptics: p.haptics !== false,
+      corrections: p.corrections !== false,
       voiceSpeed: speed,
       avatar: p.avatar === true,
       look: cleanLook(p.look),

@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* A phone held sideways: little height, so full-screen overlays go compact. */
+@custom-variant short {
+  @media (max-height: 500px) {
+    @slot;
+  }
+}
+
 /* Soft Vitality design tokens. Legacy names (paper, ink, pine, moss, ...) are
    kept so existing screens keep working, but now carry the new palette. */
 :root {
