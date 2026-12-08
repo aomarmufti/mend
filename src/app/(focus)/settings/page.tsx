@@ -156,6 +156,12 @@ export default function SettingsPage() {
         <h2 className="font-display text-lg font-extrabold">Coach</h2>
         <div className="divide-y divide-ink/10">
           <Toggle label="Spoken cues" hint="The coach talks you through each hold" on={prefs.voice} onChange={(v) => setPrefs({ voice: v })} />
+          <Toggle
+            label="Spoken form corrections"
+            hint="Tells you what to adjust, only when it would help"
+            on={prefs.voice && prefs.corrections}
+            onChange={(v) => setPrefs(v ? { corrections: true, voice: true } : { corrections: false })}
+          />
           <Toggle label="Chimes and countdown beeps" on={prefs.sound} onChange={(v) => setPrefs({ sound: v })} />
           <Toggle label="Vibration" on={prefs.haptics} onChange={(v) => setPrefs({ haptics: v })} />
         </div>

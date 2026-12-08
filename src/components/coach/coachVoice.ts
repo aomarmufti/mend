@@ -74,6 +74,21 @@ export function speak(text: string, { interrupt = true } = {}) {
   }
 }
 
+/** Something is being said right now (so a correction should wait). */
+export function isSpeaking(): boolean {
+  try {
+    return typeof window !== "undefined" && "speechSynthesis" in window && window.speechSynthesis.speaking;
+  } catch {
+    return false;
+  }
+}
+
+/** A form correction: never cuts across anything else, and only when corrections are on. */
+export function sayCorrection(text: string) {
+  if (!readPrefs().corrections || isSpeaking()) return;
+  speak(text, { interrupt: false });
+}
+
 export function stopSpeaking() {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   try {

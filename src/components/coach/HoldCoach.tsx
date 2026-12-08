@@ -48,6 +48,7 @@ import { ExerciseDemo } from "@/components/coach/ExerciseDemo";
 import type { MoveNetDetector } from "@/components/coach/movenet";
 import { getDemo } from "@/components/coach/exerciseDemos";
 import { logExercise, type SetDetail } from "@/lib/exerciseLog";
+
 import { readActiveConditionSlug } from "@/lib/activeCondition";
 import { coachVideoConstraints, isIOS } from "@/lib/device";
 import { SetupGuide } from "@/components/coach/SetupGuide";
@@ -61,7 +62,10 @@ import { subscribe as subscribeStore } from "@/lib/store";
 import { markCompletedToday } from "@/lib/localSession";
 import { deviceProps, track } from "@/lib/analytics";
 import { setPrefs, usePrefs } from "@/lib/prefs";
-import { VOICE, stopSpeaking, tone } from "@/components/coach/coachVoice";
+import { VOICE, sayCorrection, stopSpeaking, tone } from "@/components/coach/coachVoice";
+import { easeReading, initialSupport, initialVoice, stepVoice, type VoiceMemory } from "@/components/coach/formCoach";
+import { allRecords } from "@/lib/exerciseLog";
+import { FULL_VIEW, fitView, isFull, toView, viewAspect, type Fit, type View } from "@/components/coach/viewport";
 import { Pill, Ring, btnPrimary } from "@/components/ui/kit";
 import { AvatarIcon, SpeakerIcon } from "@/components/icons";
 
@@ -428,7 +432,11 @@ export function HoldCoach({
   const gateRef = useRef<GateState>(initialGate);
   const forceStartRef = useRef(false);
   const spokenCueRef = useRef<HoldCue | RepCue | null>(null);
+  /** Spoken corrections and how much leeway this person gets (formCoach.ts). */
+  const formVoiceRef = useRef<VoiceMemory | null>(null);
   const spokenCountRef = useRef<number | null>(null);
+  // "That's it. Hold." once per hold: a wobble out and back in only gets the tone.
+  const holdSpokenRef = useRef(false);
   const spokenUnreadableRef = useRef(false);
   const spokenLineupRef = useRef<{ text: string; at: number; count: number | null }>({ text: "", at: 0, count: null });
   const voiceOnRef = useRef(true);
@@ -512,6 +520,10 @@ export function HoldCoach({
     lookRef.current = avatarLook;
   }, [avatarOn, avatarLook]);
   const [needsTap, setNeedsTap] = useState(false);
+  // Full screen in either orientation; letterboxed only when covering would hide too much.
+  const [fit, setFit] = useState<Fit>("cover");
+  const fitRef = useRef<Fit>("cover");
+  const viewRef = useRef<View>(FULL_VIEW);
   const [noBodyHelp, setNoBodyHelp] = useState(false);
   const [helpDismissed, setHelpDismissed] = useState(false);
   const [bodySeen, setBodySeen] = useState(false);
@@ -539,6 +551,8 @@ export function HoldCoach({
     firstHitFrame: -1,
     outcome: "exited" as "exited" | "done" | "timer" | "error",
     error: "",
+    support: -1,
+    eased: 0,
   });
   const useTimerInstead = () => {
     telemetryRef.current.outcome = "timer";
@@ -564,6 +578,15 @@ export function HoldCoach({
   useEffect(() => {
     let cancelled = false;
     let stream: MediaStream | null = null;
+    // Turning the phone asks the camera for a picture of the new shape (no new
+    // permission prompt), so the full-screen view keeps the whole body in reach.
+    const portraitQuery = typeof window !== "undefined" ? window.matchMedia?.("(orientation: portrait)") : undefined;
+    const onRotate = () => {
+      const t = stream?.getVideoTracks()[0];
+      if (!t || t.readyState !== "live") return;
+      t.applyConstraints(coachVideoConstraints()).catch((err) => console.warn("[coach] re-shaping camera failed", err));
+    };
+    portraitQuery?.addEventListener?.("change", onRotate);
     let visionRef: { PoseLandmarker: PoseLandmarkerClass } | null = null;
 
     /**
@@ -849,6 +872,13 @@ export function HoldCoach({
       const useMoveNet = engineKindRef.current === "movenet";
       if (!video || !canvas || (useMoveNet ? !moveNetRef.current : !landmarker)) return;
       if (video.readyState < 2 || !video.videoWidth) return;
+      // What part of the picture is on screen; follows rotation and resizing.
+      const fitted = fitView(video.videoWidth, video.videoHeight, canvas.clientWidth, canvas.clientHeight);
+      viewRef.current = fitted.view;
+      if (fitted.fit !== fitRef.current) {
+        fitRef.current = fitted.fit;
+        setFit(fitted.fit);
+      }
       const phase = statusRef.current;
       if (phase === "done" || phase === "error") return;
       // Nothing is judged while the set-up guide is on screen.
@@ -948,7 +978,9 @@ export function HoldCoach({
           // No new reading since the last step: do not judge stillness again.
           ({ assessment, step } = cached);
         } else {
-          assessment = assessSetup(landmarks, { luma: lumaRef.current.value }, aspect, setupSpec);
+          // Judged on what is on screen: a foot cut off by the full-screen crop is out of frame.
+          const view = viewRef.current;
+          assessment = assessSetup(toView(landmarks, view), { luma: lumaRef.current.value }, viewAspect(aspect, view), setupSpec);
           step = stepGate(gateRef.current, assessment, now);
           gateRef.current = step.state;
           gateSeqRef.current = detectSeqRef.current;
@@ -1042,6 +1074,10 @@ export function HoldCoach({
               torsoLength: sums.torso / n,
             };
             startedAtRef.current = Date.now();
+            // Start from how this exercise has gone before for them.
+            const past = allRecords().filter((r) => r.exerciseSlug === config.slug && !r.demo && !r.selfReported);
+            formVoiceRef.current = initialVoice(initialSupport(past), now);
+            telemetryRef.current.support = formVoiceRef.current.support;
             setStatus("tracking");
           }
         }
@@ -1061,7 +1097,11 @@ export function HoldCoach({
         ? evaluateSignal(landmarks, aspect, config.signal, b.ankleY, b.torsoLength, b.hipY)
         : null;
       // For holds, being just outside the target mid-hold is not letting go.
-      const reading = isReps ? rawReading : holdWithMargin(rawReading, holdTrackerRef.current.phase !== "seeking");
+      const held = isReps ? rawReading : holdWithMargin(rawReading, holdTrackerRef.current.phase !== "seeking");
+      // Someone who finds this hard gets a few degrees' leeway to count (form score unchanged).
+      const voiceMem = formVoiceRef.current;
+      const eased = easeReading(held, config.signal.kind, voiceMem?.support ?? 0);
+      const reading = eased.reading;
       const resolved = resolveInPosition(readabilityRef.current, reading, now);
       readabilityRef.current = resolved.tracker;
       // During the rest between sets nothing starts counting, whatever the body is doing.
@@ -1098,10 +1138,13 @@ export function HoldCoach({
             if (result.cue === "holding") tone(660, 110);
             else if (result.cue === "tooFast") VOICE.notDeepEnough();
           } else if (result.cue === "holding" && previousCue !== "nearly") {
-            VOICE.enteredPosition();
+            if (holdSpokenRef.current) tone(660, 110);
+            else VOICE.enteredPosition();
+            holdSpokenRef.current = true;
             spokenCountRef.current = null;
           } else if (result.cue === "released-early") {
             VOICE.releasedEarly();
+            holdSpokenRef.current = false;
             spokenCountRef.current = null;
           }
           spokenCueRef.current = result.cue;
@@ -1123,7 +1166,31 @@ export function HoldCoach({
         }
       }
 
+      // ---- form corrections, and how much support this person needs ---------
+      if (formVoiceRef.current) {
+        const before = formVoiceRef.current;
+        const countingDown =
+          !isReps &&
+          (result.cue === "holding" || result.cue === "nearly") &&
+          holdConfig.minHoldMs - result.elapsedMs <= 3500;
+        const step = stepVoice(before, {
+          now,
+          inPosition,
+          hint: reading?.hint,
+          quality: reading?.quality ?? 0,
+          busy: countingDown || result.repBanked || resolved.unreadable,
+          idle: resting || result.cue === "paused",
+          mode: isReps ? "reps" : "hold",
+          eased: eased.eased,
+        });
+        formVoiceRef.current = step.memory;
+        telemetryRef.current.support = step.memory.support;
+        if (eased.eased && before.attemptSince !== null && step.memory.attemptSince === null) telemetryRef.current.eased += 1;
+        if (step.say && voiceOnRef.current) sayCorrection(step.say);
+      }
+
       if (result.repBanked) {
+        holdSpokenRef.current = false;
         repsRef.current += 1;
         if (result.partial) partialsRef.current += 1;
         lastSetMsRef.current = result.bankedMs;
@@ -1230,6 +1297,19 @@ export function HoldCoach({
       }
     }
 
+    /** The guide is laid out in on-screen coordinates, so draw it inside the visible crop. */
+    function drawGuide(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, guide: FramingGuide) {
+      const v = viewRef.current;
+      if (isFull(v)) {
+        drawFramingGuide(ctx, canvas.width, canvas.height, guide);
+        return;
+      }
+      ctx.save();
+      ctx.translate(v.x0 * canvas.width, v.y0 * canvas.height);
+      drawFramingGuide(ctx, (v.x1 - v.x0) * canvas.width, (v.y1 - v.y0) * canvas.height, guide);
+      ctx.restore();
+    }
+
     function drawFrame(
       canvas: HTMLCanvasElement,
       video: HTMLVideoElement,
@@ -1253,10 +1333,10 @@ export function HoldCoach({
         animator.update(landmarks, canvas.width, canvas.height, t);
         if (animator.current) coverRef.current.paint(ctx, video, animator.current, canvas.width, canvas.height, animator.visible);
         animator.draw(ctx, canvas.width, canvas.height, lookRef.current, good, false);
-        if (guide) drawFramingGuide(ctx, canvas.width, canvas.height, guide);
+        if (guide) drawGuide(ctx, canvas, guide);
         return;
       }
-      if (guide) drawFramingGuide(ctx, canvas.width, canvas.height, guide);
+      if (guide) drawGuide(ctx, canvas, guide);
       if (!landmarks || landmarks.length === 0) {
         smootherRef.current.reset();
         return;
@@ -1282,6 +1362,8 @@ export function HoldCoach({
           readyMs: t.readyMs >= 0 ? t.readyMs : null,
           firstDetectionFrame: t.firstHitFrame >= 0 ? t.firstHitFrame : null,
           lineupPassed: t.readyMs >= 0,
+          support: t.support >= 0 ? t.support : null,
+          easedEntries: t.eased,
           outcome: t.outcome,
           error: t.error || null,
           portrait: window.innerHeight > window.innerWidth,
@@ -1296,6 +1378,7 @@ export function HoldCoach({
       probeRef.current = null;
       moveNetRef.current?.close();
       moveNetRef.current = null;
+      portraitQuery?.removeEventListener?.("change", onRotate);
       stream?.getTracks().forEach((t) => t.stop());
     };
     // config is provided by the parent and not expected to change identity
@@ -1360,7 +1443,7 @@ export function HoldCoach({
         ref={videoRef}
         muted
         playsInline
-        className={`absolute inset-0 h-full w-full -scale-x-100 object-contain`}
+        className={`absolute inset-0 h-full w-full -scale-x-100 ${fit === "cover" ? "object-cover" : "object-contain"}`}
       />
       {showGuide && <SetupGuide posture={posture} onDone={finishGuide} />}
       {cardOpen && !showGuide && (status === "lineup" || status === "tracking") && (
@@ -1374,14 +1457,17 @@ export function HoldCoach({
           onReady={imReady}
         />
       )}
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full -scale-x-100 object-contain" />
+      <canvas
+        ref={canvasRef}
+        className={`absolute inset-0 h-full w-full -scale-x-100 ${fit === "cover" ? "object-cover" : "object-contain"}`}
+      />
       <div
         className="pointer-events-none absolute inset-0"
         style={{ background: "linear-gradient(180deg,rgba(10,25,30,.6),rgba(10,25,30,0) 24%,rgba(10,25,30,0) 56%,rgba(10,25,30,.85))" }}
       />
 
 
-      <div className="relative mx-auto flex h-full max-w-md flex-col px-4 pt-[calc(0.9rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
+      <div className="relative mx-auto flex h-full max-w-md flex-col px-4 short:max-w-none short:px-[max(1rem,env(safe-area-inset-left))] pt-[calc(0.9rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
         <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={exit} aria-label="Close the coach" className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-lg backdrop-blur">
             ×
@@ -1500,7 +1586,7 @@ export function HoldCoach({
               </div>
             )}
             {ui.checks.length > 0 && (
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="mx-auto grid max-w-2xl grid-cols-2 gap-1.5 short:grid-cols-4">
                 {ui.checks.map((c) => (
                   <Pill key={c.id} tone={c.ok ? "ok" : "warn"} className="justify-center py-1.5">
                     {c.ok ? "✓ " : ""}
@@ -1543,7 +1629,8 @@ export function HoldCoach({
 
         {status === "tracking" && (
           <>
-            <div className="mt-3">
+            {/* Sideways there is no room for the strip; the header pill and ring carry the same. */}
+            <div className="mt-3 short:hidden">
               <SetStrip
                 total={config.targetReps}
                 done={sets.slice(legBase)}
@@ -1578,9 +1665,18 @@ export function HoldCoach({
                   {ui.restSec !== null ? "Resting" : ui.paused ? "Paused" : ui.inPosition ? "✓ In position" : "Get into position"}
                 </Pill>
                 {reference && showRef && (
-                  <button type="button" onClick={() => setShowRef(false)} aria-label="Hide the reference clip" className="w-24">
+                  // The clip has its own play/pause button, so hiding it is a separate corner button.
+                  <div className="relative w-24">
                     <ReferenceLoop clip={reference} compact className="aspect-[3/4] w-24 rounded-xl" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRef(false)}
+                      aria-label="Hide the reference clip"
+                      className="absolute -top-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink/75 text-xs text-white"
+                    >
+                      ×
+                    </button>
+                  </div>
                 )}
                 {reference && !showRef && (
                   <button type="button" onClick={() => setShowRef(true)} className="self-start">
@@ -1615,7 +1711,7 @@ export function HoldCoach({
               </div>
             </div>
             <div className="flex-1" />
-            <div className="rounded-[22px] bg-white/95 p-3.5 text-ink shadow-[0_8px_24px_rgba(0,0,0,.2)]">
+            <div className="rounded-[22px] bg-white/95 p-3.5 text-ink shadow-[0_8px_24px_rgba(0,0,0,.2)] short:ml-auto short:w-[22rem] short:p-3">
               <p className={`font-sans text-sm font-extrabold ${ui.restSec !== null ? "text-mint-deep" : messageColor}`} aria-live="polite">
                 {ui.message}
               </p>
@@ -1652,7 +1748,7 @@ export function HoldCoach({
               <button
                 type="button"
                 onClick={() => setStatus("done")}
-                className="mt-3 w-full rounded-full bg-chip py-2.5 font-sans text-xs font-bold text-ink/70"
+                className="mt-3 w-full rounded-full bg-chip py-2.5 font-sans text-xs font-bold text-ink/70 short:mt-2 short:py-2"
               >
                 {ui.reps > 0 ? "Finish" : "Stop"}
               </button>
