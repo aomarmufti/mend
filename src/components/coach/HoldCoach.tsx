@@ -1,5 +1,6 @@
 "use client";
 
+import { LandmarkSmoother } from "@/components/coach/landmarkSmoother";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type {
@@ -352,6 +353,7 @@ export function HoldCoach({
   const rafRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
   const lastLandmarksRef = useRef<NormalizedLandmark[] | null>(null);
+  const smootherRef = useRef(new LandmarkSmoother());
   const statusRef = useRef<Status>("idle");
 
   const baselineRef = useRef<Baselines>(emptyBaselines);
@@ -1255,8 +1257,13 @@ export function HoldCoach({
         return;
       }
       if (guide) drawFramingGuide(ctx, canvas.width, canvas.height, guide);
-      if (!landmarks || landmarks.length === 0) return;
-      renderSkeleton(ctx, canvas, landmarks, side, good);
+      if (!landmarks || landmarks.length === 0) {
+        smootherRef.current.reset();
+        return;
+      }
+      // Smooth what we draw only; scoring above still used the raw landmarks.
+      const drawn = smootherRef.current.smooth(landmarks, performance.now());
+      renderSkeleton(ctx, canvas, drawn, side, good);
     }
 
     // The same object for the whole run; the cleanup reports what it holds by then.
