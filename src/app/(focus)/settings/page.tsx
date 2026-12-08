@@ -18,6 +18,8 @@ import { addDemoHistory, removeDemoHistory, useDemoActive } from "@/lib/demoData
 import { useAllRecords } from "@/lib/progress";
 import { useActivePlan } from "@/lib/usePlan";
 import { AccountCard } from "@/components/settings/AccountCard";
+import { FeedbackCard } from "@/components/settings/FeedbackCard";
+import { setAnalyticsEnabled, useAnalyticsEnabled } from "@/lib/analytics";
 import { useProfile } from "@/lib/profile";
 import { deleteCloudData } from "@/lib/cloud/sync";
 
@@ -125,6 +127,7 @@ export default function SettingsPage() {
   const setLook = (patch: Partial<AvatarLook>) => setPrefs({ look: { ...prefs.look, ...patch } });
 
   const signedIn = !!useProfile().account?.userId;
+  const analytics = useAnalyticsEnabled();
 
   const wipe = async (message: string) => {
     if (!window.confirm(message)) return;
@@ -249,6 +252,12 @@ export default function SettingsPage() {
             Terms of use
           </Link>
         </p>
+        <Toggle
+          label="Share anonymous usage data"
+          hint="Which screens are used and how quickly the camera starts, with no health data and nothing that identifies you"
+          on={analytics}
+          onChange={setAnalyticsEnabled}
+        />
         <button type="button" className={`${btnSecondary} mt-4 w-full`} onClick={downloadData}>
           Download my data
         </button>
@@ -282,6 +291,8 @@ export default function SettingsPage() {
           Delete all my data
         </button>
       </Card>
+
+      <FeedbackCard />
 
       <Card className="mt-4 p-5">
         <h2 className="font-display text-lg font-extrabold">About</h2>

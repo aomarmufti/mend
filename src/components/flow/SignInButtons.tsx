@@ -12,6 +12,7 @@ import {
   type OAuthProvider,
 } from "@/lib/cloud/auth";
 import { isNativeShell } from "@/lib/device";
+import { track } from "@/lib/analytics";
 
 function MailIcon({ className = "h-4 w-4" }: { className?: string }) {
   return (
@@ -55,6 +56,7 @@ export function SignInButtons({
   const showEmail = !!settings?.email;
 
   const local = (provider: Provider) => {
+    track("signin_started", { provider, local: true });
     signIn(provider);
     router.push(next);
   };
@@ -64,6 +66,7 @@ export function SignInButtons({
     if (!anyReal) return local(provider);
     setError(null);
     setBusy(provider);
+    track("signin_started", { provider });
     const e = await signInWithProvider(provider, next);
     // On success the browser is already leaving for the provider.
     if (e) {
@@ -80,6 +83,7 @@ export function SignInButtons({
     }
     setError(null);
     setBusy("email");
+    track("signin_started", { provider: "email" });
     const e = await sendEmailSignIn(email, next);
     setBusy(null);
     if (e) setError(e);

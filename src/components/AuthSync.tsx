@@ -6,6 +6,7 @@ import { supabase } from "@/lib/cloud/supabase";
 import { startSync, stopSync, trackWrites } from "@/lib/cloud/sync";
 import { clearSubscription, refreshSubscription } from "@/lib/cloud/billing";
 import { readProfile, setAccount, type Provider } from "@/lib/profile";
+import { track, trackAppOpen } from "@/lib/analytics";
 
 function providerOf(session: Session): Provider {
   const p = session.user.app_metadata?.provider;
@@ -26,6 +27,7 @@ function nameOf(session: Session): string | null {
 export function AuthSync() {
   useEffect(() => {
     trackWrites();
+    trackAppOpen();
     const sb = supabase();
     if (!sb) return;
     let current: string | null = null;
@@ -65,6 +67,7 @@ export function AuthSync() {
     const { data } = sb.auth.onAuthStateChange((event, session) => {
       // Supabase advises against awaiting other Supabase calls inside this
       // callback; defer the work to the next tick.
+      if (event === "SIGNED_IN" && session && !readProfile().account?.userId) track("signed_in", { provider: providerOf(session) });
       if (event === "INITIAL_SESSION" || event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
         setTimeout(() => apply(session), 0);
       }
