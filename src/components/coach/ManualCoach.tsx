@@ -95,6 +95,7 @@ export function ManualCoach({
       durationMs,
       avgScore: null,
       selfReported: true,
+      target,
       partialReps: sets.filter((s) => s.partial).length || undefined,
       setDetails: sets,
       bestHoldMs: best || undefined,

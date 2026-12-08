@@ -37,6 +37,8 @@ export interface ExerciseRecord {
    * rep, so this is what the user was shown.
    */
   setDetails?: SetDetail[];
+  /** The reps or sets this session asked for, so the dose can be judged against it. */
+  target?: number;
   /** Longest single hold in this record, for holds. */
   bestHoldMs?: number;
   /** Added by "sample history" for a presentation, so it can be labelled and removed. */

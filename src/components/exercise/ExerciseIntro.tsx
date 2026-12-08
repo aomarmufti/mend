@@ -10,6 +10,7 @@ import { ExerciseDemo } from "@/components/coach/ExerciseDemo";
 import { getDemo } from "@/components/coach/exerciseDemos";
 import { VideoEmbed } from "@/components/library/VideoEmbed";
 import { CalibrationNote } from "@/components/coach/CalibrationNote";
+import { resetDose } from "@/lib/useDose";
 
 /**
  * Screen 6: an exercise explains itself before the camera opens. Used on its
@@ -74,6 +75,8 @@ export function ExerciseIntro({
         </Pill>
       </div>
 
+      {exercise.dose?.range && !locked && <DoseNote slug={exercise.slug} dose={exercise.dose} />}
+
       <Card className="mt-3 p-3.5">
         <p className="mb-1.5 font-sans text-xs font-extrabold">What you do</p>
         <ol className="space-y-1 font-sans text-sm leading-relaxed text-ink/75">
@@ -132,6 +135,40 @@ export function ExerciseIntro({
       ) : (
         <button type="button" onClick={onManual} className={btnPrimary}>
           {exercise.manual.kind === "hold" || exercise.manual.holdSec ? "Start the hold timer" : "Start"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The range this exercise's dose moves within, and why it last moved. */
+function DoseNote({ slug, dose }: { slug: string; dose: NonNullable<CatalogExercise["dose"]> }) {
+  return (
+    <div className="mt-2.5 rounded-2xl bg-mint/10 px-3.5 py-2.5 font-sans text-xs leading-relaxed text-ink/70">
+      {dose.change ? (
+        <p>
+          <b className={dose.level > 0 ? "text-mint-deep" : "text-ink"}>{dose.level > 0 ? "Stepped up." : dose.level < 0 ? "Eased off." : "Back to the start."}</b>{" "}
+          {dose.change}
+        </p>
+      ) : (
+        <p>
+          <b>Adjusts with you.</b> Two strong sessions in a row with low pain move it up a step; two that fall short, or a
+          high pain score, move it down.
+        </p>
+      )}
+      <p className="mt-1 text-ink/50">
+        Range: {dose.range}, from the exercise guidance.
+        {dose.provisional ? " The upper limit is provisional until a physio confirms it." : ""}
+      </p>
+      {dose.level !== 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm("Go back to the starting dose for this exercise?")) resetDose(slug);
+          }}
+          className="mt-1.5 font-bold text-mint-deep underline"
+        >
+          Go back to the starting dose
         </button>
       )}
     </div>

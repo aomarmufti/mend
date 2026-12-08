@@ -101,6 +101,8 @@ export interface SetupAssessment {
    * holding the position perfectly well. Falls back to `centre`.
    */
   anchor?: { x: number; y: number } | null;
+  /** Bounding box of every readable joint (raw coords), for the framing guide. */
+  box?: { minX: number; maxX: number; minY: number; maxY: number } | null;
 }
 
 export interface FrameStats {
@@ -114,7 +116,7 @@ const VIS = 0.4;
 const EDGE = 0.015;
 const MIN_LUMA = 0.16;
 /** Dead zone for centring, as fraction of frame width either side of centre. */
-const CENTRE_TOL = 0.18;
+export const CENTRE_TOL = 0.18;
 
 function vis(p: SetupLandmark | undefined): number {
   return typeof p?.visibility === "number" ? p.visibility : 1;
@@ -136,6 +138,7 @@ export function assessSetup(
           y: torsoPts.reduce((t, p) => t + p.y, 0) / torsoPts.length,
         }
       : null;
+  let box: SetupAssessment["box"] = null;
   const mk = (
     hint: HintId,
     ok: Partial<Record<CheckId, boolean>>,
@@ -147,7 +150,7 @@ export function assessSetup(
       { id: "angle", label: "Angle", ok: ok.angle ?? false },
       { id: "light", label: "Light", ok: ok.light ?? true },
     ];
-    return { ready: hint === "ready" || hint === "hold-still", hint, checks, centre, anchor };
+    return { ready: hint === "ready" || hint === "hold-still", hint, checks, centre, anchor, box };
   };
 
   const lightOk = frame.luma === null || frame.luma >= MIN_LUMA;
@@ -179,6 +182,7 @@ export function assessSetup(
   const minX = Math.min(...xs), maxX = Math.max(...xs);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
   const centre = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  box = { minX, maxX, minY, maxY };
   // Longer axis, so a person lying down is judged by their length, not height.
   const extent = Math.max(maxY - minY, maxX - minX);
 
