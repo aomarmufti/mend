@@ -41,7 +41,7 @@ export function WelcomeScreen() {
           Physio-led exercise plans, with a camera coach that checks your form as you go.
         </p>
 
-        <SignInButtons />
+        <SignInButtons dark />
 
         <button
           type="button"

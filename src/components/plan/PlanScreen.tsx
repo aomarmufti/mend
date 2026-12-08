@@ -197,16 +197,22 @@ export function PlanScreen() {
         )}
         <p>
           {profile.account
-            ? `Signed in with ${profile.account.provider === "apple" ? "Apple" : "Google"}`
+            ? profile.account.email
+              ? `Signed in as ${profile.account.email}`
+              : `Signed in with ${profile.account.provider === "apple" ? "Apple" : profile.account.provider === "google" ? "Google" : "email"}`
             : "Not signed in"}
           {left !== null ? ` · ${left > 0 ? `${left} trial days left` : "trial ended"}` : ""}
           {" · "}
           <button
             type="button"
             onClick={() => {
-              if (window.confirm("Sign out and clear this phone's plan? Your exercise history stays on this phone.")) {
-                signOut();
-                window.location.href = "/welcome";
+              const message = profile.account?.userId
+                ? "Sign out? Your plan and history are saved to your account and come back when you sign in."
+                : "Sign out and clear this phone's plan? Your exercise history stays on this phone.";
+              if (window.confirm(message)) {
+                void signOut().then(() => {
+                  window.location.href = "/welcome";
+                });
               }
             }}
             className="font-bold underline"

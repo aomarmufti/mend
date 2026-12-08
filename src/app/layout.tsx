@@ -4,6 +4,7 @@ import "./globals.css";
 import { ShellChrome } from "@/components/ShellChrome";
 import { RegisterServiceWorker } from "@/components/RegisterServiceWorker";
 import { ErrorReporter } from "@/components/ErrorReporter";
+import { AuthSync } from "@/components/AuthSync";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -43,6 +44,7 @@ export default function RootLayout({
       <body className="min-h-full font-sans text-ink antialiased">
         <RegisterServiceWorker />
         <ErrorReporter />
+        <AuthSync />
         <ShellChrome>{children}</ShellChrome>
       </body>
     </html>
