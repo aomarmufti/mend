@@ -7,10 +7,11 @@ import { getCatalogExercise } from "@/data/catalog";
 import { canUse, useHydrated, useProfile } from "@/lib/profile";
 import { useActivePlan } from "@/lib/usePlan";
 import { preloadPoseModel } from "@/lib/preloadPose";
+import { useDosed } from "@/lib/useDose";
 
 export function ExercisePage({ slug, from }: { slug: string; from: "plan" | "try" }) {
   const router = useRouter();
-  const exercise = getCatalogExercise(slug)!;
+  const exercise = useDosed(getCatalogExercise(slug)!);
   const profile = useProfile();
   const hydrated = useHydrated();
   const active = useActivePlan();

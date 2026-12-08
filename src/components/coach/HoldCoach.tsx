@@ -50,6 +50,7 @@ import { logExercise, type SetDetail } from "@/lib/exerciseLog";
 import { readActiveConditionSlug } from "@/lib/activeCondition";
 import { coachVideoConstraints, isIOS } from "@/lib/device";
 import { SetupGuide } from "@/components/coach/SetupGuide";
+import { drawFramingGuide, framingGuide, type FramingGuide } from "@/components/coach/framingGuide";
 import { SetStrip } from "@/components/coach/SetStrip";
 import { AvatarAnimator, FigureCover, type AvatarLook } from "@/components/coach/avatar";
 import { GetReadyCard } from "@/components/coach/GetReadyCard";
@@ -470,7 +471,9 @@ export function HoldCoach({
   // Posture is judged along the body's longer axis by assessSetup, so lying
   // and standing share one spec; only the orientation differs per exercise.
   const setupSpec: SetupSpec = { ...DEFAULT_SETUP, orientation: framing };
-  void posture;
+  /** Smoothed centre of the line-up guide along the body, so it doesn't jitter. */
+  const guideAlongRef = useRef<number | null>(null);
+  const guideAxisRef = useRef<FramingGuide["axis"] | undefined>(undefined);
 
   const [status, setStatusState] = useState<Status>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -968,7 +971,14 @@ export function HoldCoach({
             }
           }
         }
-        drawFrame(canvas, video, landmarks, null, assessment.ready);
+        // The line-up guide (ticket 70): drawn from the numbers the checks use.
+        const raw = framingGuide(assessment, setupSpec, posture, undefined, guideAxisRef.current);
+        const target = raw.body ? (raw.body[0] + raw.body[1]) / 2 : 0.5;
+        const prevAlong = raw.axis === guideAxisRef.current ? guideAlongRef.current : null;
+        guideAxisRef.current = raw.axis;
+        guideAlongRef.current = prevAlong === null ? target : prevAlong + (target - prevAlong) * 0.25;
+        const guide = framingGuide(assessment, setupSpec, posture, guideAlongRef.current, raw.axis);
+        drawFrame(canvas, video, landmarks, null, assessment.ready, guide);
         if (now - lastUiRef.current > UI_INTERVAL_MS) {
           lastUiRef.current = now;
           const since = Math.max(lastSeenRef.current, lineupStartRef.current);
@@ -1224,6 +1234,7 @@ export function HoldCoach({
       landmarks: NormalizedLandmark[] | null,
       side: "left" | "right" | null,
       good: boolean,
+      guide?: FramingGuide,
     ) {
       if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
         canvas.width = video.videoWidth;
@@ -1240,8 +1251,10 @@ export function HoldCoach({
         animator.update(landmarks, canvas.width, canvas.height, t);
         if (animator.current) coverRef.current.paint(ctx, video, animator.current, canvas.width, canvas.height, animator.visible);
         animator.draw(ctx, canvas.width, canvas.height, lookRef.current, good, false);
+        if (guide) drawFramingGuide(ctx, canvas.width, canvas.height, guide);
         return;
       }
+      if (guide) drawFramingGuide(ctx, canvas.width, canvas.height, guide);
       if (!landmarks || landmarks.length === 0) return;
       renderSkeleton(ctx, canvas, landmarks, side, good);
     }
@@ -1300,6 +1313,7 @@ export function HoldCoach({
         ? Math.round(scored.reduce((s, d) => s + (d.form ?? 0), 0) / scored.length)
         : null,
       partialReps: partialsRef.current || undefined,
+      target: config.targetReps,
       setDetails: details,
       bestHoldMs: bestHoldMs || undefined,
     });
@@ -1307,7 +1321,7 @@ export function HoldCoach({
     const result: CoachResult = { reps: repsRef.current, partials: partialsRef.current, sets: details, durationMs };
     if (onFinish) onFinish(result);
     else router.push(exitHref);
-  }, [config.slug, config.name, isReps, onFinish, router, exitHref]);
+  }, [config.slug, config.name, config.targetReps, isReps, onFinish, router, exitHref]);
 
   const exit = () => {
     stopSpeaking();
