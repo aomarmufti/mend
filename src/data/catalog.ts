@@ -51,6 +51,19 @@ export interface CatalogExercise {
   manual: ManualDose;
   /** Why there is no camera check, where there is none. */
   noCameraReason: string | null;
+  /** Set once the dose has been adjusted for this person (src/lib/useDose.ts). */
+  dose?: DoseInfo;
+}
+
+export interface DoseInfo {
+  /** Steps above (positive) or below the starting dose. */
+  level: number;
+  /** "5–15 reps", or null when the dose is fixed. */
+  range: string | null;
+  /** Why it last moved, or null if it hasn't. */
+  change: string | null;
+  /** A limit chosen without a stated ceiling in the guidance. */
+  provisional: string | null;
 }
 
 /** Split a paragraph of instructions into numbered steps. */
@@ -96,7 +109,7 @@ const PFPS_MANUAL: Record<string, ManualDose> = {
   "forward-lunge": { kind: "reps", reps: 5 },
 };
 
-function doseLine(manual: ManualDose, coach: HoldExerciseConfig | null): string {
+export function doseLine(manual: ManualDose, coach: HoldExerciseConfig | null): string {
   if (coach && coach.mode !== "reps") {
     const sec = Math.round((coach.hold?.minHoldMs ?? 15_000) / 1000);
     return `Hold ${sec} seconds, ${coach.targetReps} times`;

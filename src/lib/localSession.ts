@@ -1,4 +1,5 @@
 import { writeRaw } from "@/lib/store";
+import { track } from "@/lib/analytics";
 
 // Prototype-only local persistence. A real backend would replace all of this;
 // it exists so the Today <-> Session <-> Progress flow feels alive across
@@ -88,6 +89,7 @@ export function markCompletedToday() {
   if (!log.completedDates.includes(key)) {
     log.completedDates.push(key);
     write(log);
+    track("session_completed", { total: log.completedDates.length });
   }
 }
 

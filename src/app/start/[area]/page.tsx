@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { bodyAreas, conditionsForArea, getArea } from "@/data/conditions";
 import { ConditionPicker } from "@/components/start/ConditionPicker";
 import { SetupHeader } from "@/components/flow/SetupHeader";
+import { BodyAreaIcon } from "@/components/BodyAreaIcon";
 
 export function generateStaticParams() {
   return bodyAreas.map((area) => ({ area: area.slug }));
@@ -26,8 +27,15 @@ export default async function AreaPage({
         step={2}
         back={`/start${q}`}
         title="What's the problem?"
-        subtitle={`${area.label}. Pick the closest match. If a clinician has diagnosed you, use that.`}
+        subtitle="Pick the closest match. If a clinician has diagnosed you, use that."
       />
+      <div className="mt-4 flex items-center gap-3">
+        <BodyAreaIcon slug={area.slug} className="h-12 w-12 drop-shadow-[0_6px_14px_rgba(52,140,170,0.18)]" />
+        <div>
+          <p className="font-sans text-sm font-extrabold">{area.label}</p>
+          <p className="font-sans text-xs text-ink/55">{area.blurb}</p>
+        </div>
+      </div>
       <ConditionPicker conditions={conditionsForArea(areaSlug)} adding={add === "1"} />
     </div>
   );

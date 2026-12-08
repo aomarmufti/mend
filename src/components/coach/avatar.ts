@@ -155,6 +155,9 @@ export function retarget(lm: NormalizedLandmark[], w: number, h: number, prev: R
     { s: rs, e: P("re"), wr: P("rw"), hp: rh, k: P("rk"), a: P("ra"), f: P("rf") },
   ];
   const ease = (old: Pt | undefined, next: Pt) => (old ? lerp(old, next, follow) : next);
+  // With the camera picture behind the figure it must sit on the person's real limbs, so a
+  // segment takes its measured length (foreshortening included), kept within sane bounds.
+  const seg = (a: Pt | null, b: Pt | null, std: number) => (a && b ? Math.max(0.5 * std, Math.min(1.35 * std, len(sub(b, a)))) : std);
 
   sides.forEach((sd, i) => {
     // The two shoulders and hips keep their observed spread, so front-on and side-on both read.
@@ -168,18 +171,18 @@ export function retarget(lm: NormalizedLandmark[], w: number, h: number, prev: R
     // Arm: an unseen arm hangs down rather than freezing in the air.
     const elbowDir = sd.s && sd.e ? unit(sub(sd.e, sd.s)) : sd.e ? null : { x: 0, y: 1 };
     if (elbowDir) {
-      const elbow = add(sh, mul(elbowDir, BODY.upperArm * torso));
+      const elbow = add(sh, mul(elbowDir, seg(sd.s, sd.e, BODY.upperArm * torso)));
       const wristDir = sd.e && sd.wr ? unit(sub(sd.wr, sd.e)) : elbowDir;
       out.elbow[i] = ease(prev?.elbow[i], elbow);
-      out.wrist[i] = ease(prev?.wrist[i], add(out.elbow[i], mul(wristDir, BODY.forearm * torso)));
+      out.wrist[i] = ease(prev?.wrist[i], add(out.elbow[i], mul(wristDir, seg(sd.e, sd.wr, BODY.forearm * torso))));
     }
     // Leg.
     const kneeDir = sd.hp && sd.k ? unit(sub(sd.k, sd.hp)) : sd.k ? null : { x: 0, y: 1 };
     if (kneeDir) {
-      const knee = add(hp, mul(kneeDir, BODY.thigh * torso));
+      const knee = add(hp, mul(kneeDir, seg(sd.hp, sd.k, BODY.thigh * torso)));
       const ankleDir = sd.k && sd.a ? unit(sub(sd.a, sd.k)) : kneeDir;
       out.knee[i] = ease(prev?.knee[i], knee);
-      const ankle = add(out.knee[i], mul(ankleDir, BODY.shin * torso));
+      const ankle = add(out.knee[i], mul(ankleDir, seg(sd.k, sd.a, BODY.shin * torso)));
       out.ankle[i] = ease(prev?.ankle[i], ankle);
       // A foot sits roughly square to the shin, pointing the way they face. The tracked toe
       // is noisy, so it is only used when it agrees with that.
@@ -477,10 +480,61 @@ function backdrop(ctx: CanvasRenderingContext2D, w: number, h: number, rig: Rig,
   ctx.fill();
 }
 
+// Light comes from the top left of the screen, so every form is shaded the same way.
+const LIGHT = unitVec(-0.55, -0.83);
+function unitVec(x: number, y: number): Pt {
+  const d = Math.hypot(x, y) || 1;
+  return { x: x / d, y: y / d };
+}
+
+/**
+ * A limb shaded like a soft cylinder: darker on the side away from the light, a broad
+ * highlight just inside the lit edge, and a touch of reflected light on the rim. It is what
+ * turns a flat shape into something that reads as solid, the way a Memoji does.
+ */
+function solid(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, ra: number, rb: number, color: string, tone = 1) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.hypot(dx, dy) || 1;
+  let n = { x: -dy / d, y: dx / d };
+  if (n.x * LIGHT.x + n.y * LIGHT.y < 0) n = { x: -n.x, y: -n.y };
+  const r = Math.max(ra, rb);
+  const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const g = ctx.createLinearGradient(m.x - n.x * r, m.y - n.y * r, m.x + n.x * r, m.y + n.y * r);
+  g.addColorStop(0, darken(color, 0.3 * tone));
+  g.addColorStop(0.32, darken(color, 0.1 * tone));
+  g.addColorStop(0.66, lighten(color, 0.17 * tone));
+  g.addColorStop(0.9, lighten(color, 0.04 * tone));
+  g.addColorStop(1, darken(color, 0.06 * tone));
+  limb(ctx, a, b, ra, rb, g as unknown as string);
+}
+
+/** A glossy sphere: soft highlight toward the light, shadow on the far side. */
+function ball(ctx: CanvasRenderingContext2D, c: Pt, r: number, color: string, tone = 1) {
+  const g = ctx.createRadialGradient(c.x + LIGHT.x * r * 0.45, c.y + LIGHT.y * r * 0.45, r * 0.08, c.x, c.y, r * 1.05);
+  g.addColorStop(0, lighten(color, 0.2 * tone));
+  g.addColorStop(0.55, color);
+  g.addColorStop(1, darken(color, 0.24 * tone));
+  disc(ctx, c, r, g);
+}
+
+/** A sneaker: white upper, a grey sole, pointing the way the foot does. */
+function shoe(ctx: CanvasRenderingContext2D, heel: Pt, toe: Pt, T: number, far: boolean) {
+  const dx = toe.x - heel.x;
+  const dy = toe.y - heel.y;
+  const d = Math.hypot(dx, dy) || 1;
+  let n = { x: -dy / d, y: dx / d };
+  if (n.y < 0) n = { x: -n.x, y: -n.y }; // the sole is on the lower side
+  const tone = far ? 0.8 : 1;
+  const sole = { x: n.x * T * 0.05, y: n.y * T * 0.05 };
+  solid(ctx, { x: heel.x + sole.x, y: heel.y + sole.y }, { x: toe.x + sole.x, y: toe.y + sole.y }, T * 0.07, T * 0.052, far ? "#8E96A0" : "#B8C0C9", 0.8);
+  solid(ctx, heel, toe, T * 0.088, T * 0.066, far ? "#C9CFD6" : "#F6F8FA", tone);
+}
+
 /**
  * Paints the avatar scene: backdrop, a soft ground glow, and the figure. Everything is
- * drawn from the rig's joints with tapered, rounded shapes so it reads as a smooth,
- * friendly figure rather than a stick drawing.
+ * drawn from the rig's joints with shaded, tapered shapes, a soft contact shadow and a
+ * glossy face, so it reads as a polished 3D character rather than a flat drawing.
  */
 export function drawAvatar(ctx: CanvasRenderingContext2D, w: number, h: number, rig: Rig, look: AvatarLook, opts: DrawOptions = {}) {
   const { good = false, alpha = 1, scene = true } = opts;
@@ -489,99 +543,170 @@ export function drawAvatar(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const T = rig.torso;
   const f = rig.facing;
   const skin = look.skin;
-  const shoe = "#F4F6F7";
 
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
+  // A soft contact shadow under the feet grounds the figure on any background.
+  const floorY = Math.max(rig.ankle[0].y, rig.ankle[1].y, rig.toe[0].y, rig.toe[1].y) + T * 0.1;
+  const fx = (rig.ankle[0].x + rig.ankle[1].x + rig.toe[0].x + rig.toe[1].x) / 4;
+  const sh = ctx.createRadialGradient(fx, floorY, 0, fx, floorY, T * 0.95);
+  sh.addColorStop(0, "rgba(0,0,0,0.34)");
+  sh.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.save();
+  ctx.translate(fx, floorY);
+  ctx.scale(1, 0.2);
+  ctx.translate(-fx, -floorY);
+  ctx.fillStyle = sh;
+  ctx.beginPath();
+  ctx.arc(fx, floorY, T * 0.95, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
   const arm = (i: 0 | 1, far: boolean) => {
-    const skinC = far ? darken(skin, 0.18) : skin;
-    const topC = far ? darken(look.top, 0.26) : look.top;
-    limb(ctx, rig.elbow[i], rig.wrist[i], T * 0.08, T * 0.064, skinC);
-    disc(ctx, rig.wrist[i], T * 0.074, skinC);
-    limb(ctx, rig.sh[i], rig.elbow[i], T * 0.108, T * 0.088, topC);
+    const tone = far ? 0.78 : 1;
+    const skinC = far ? darken(skin, 0.16) : skin;
+    const topC = far ? darken(look.top, 0.22) : look.top;
+    solid(ctx, rig.elbow[i], rig.wrist[i], T * 0.078, T * 0.06, skinC, tone);
+    ball(ctx, rig.wrist[i], T * 0.07, skinC, tone);
+    solid(ctx, rig.sh[i], rig.elbow[i], T * 0.108, T * 0.086, topC, tone);
   };
   const leg = (i: 0 | 1, far: boolean) => {
-    const pants = far ? darken(look.pants, 0.28) : look.pants;
-    limb(ctx, rig.knee[i], rig.ankle[i], T * 0.118, T * 0.084, pants);
-    limb(ctx, rig.hp[i], rig.knee[i], T * 0.152, T * 0.122, pants);
-    limb(ctx, rig.ankle[i], rig.toe[i], T * 0.082, T * 0.07, far ? darken(shoe, 0.25) : shoe);
+    const tone = far ? 0.78 : 1;
+    const pants = far ? darken(look.pants, 0.24) : look.pants;
+    solid(ctx, rig.knee[i], rig.ankle[i], T * 0.112, T * 0.078, pants, tone);
+    solid(ctx, rig.hp[i], rig.knee[i], T * 0.15, T * 0.116, pants, tone);
+    shoe(ctx, rig.ankle[i], rig.toe[i], T, far);
   };
 
   // Far side first.
   leg(1, true);
   arm(1, true);
 
-  // Torso: a rounded trapezoid, a little wider when seen front-on.
+  // Torso: rounded shoulders, a gentle waist, shaded across its width.
   const axis = unit(sub(rig.shoulder, rig.hip));
-  const n = { x: -axis.y, y: axis.x };
+  const nrm = { x: -axis.y, y: axis.x };
   const span = len(sub(rig.sh[0], rig.sh[1]));
   const front = Math.max(0, Math.min(1, span / (0.55 * T)));
   const ws = T * (0.2 + 0.14 * front);
   const wh = T * (0.185 + 0.12 * front);
-  const grad = ctx.createLinearGradient(rig.shoulder.x, rig.shoulder.y, rig.hip.x, rig.hip.y);
-  grad.addColorStop(0, lighten(look.top, 0.14));
-  grad.addColorStop(1, darken(look.top, 0.1));
-  ctx.fillStyle = grad;
-  ctx.strokeStyle = grad;
-  ctx.lineWidth = T * 0.1;
+  const wm = T * (0.165 + 0.11 * front);
+  const mid = { x: (rig.shoulder.x + rig.hip.x) / 2, y: (rig.shoulder.y + rig.hip.y) / 2 };
+  const P = (c: Pt, k: number, side: number): Pt => ({ x: c.x + nrm.x * k * side, y: c.y + nrm.y * k * side });
+  const lightSide = nrm.x * LIGHT.x + nrm.y * LIGHT.y >= 0 ? 1 : -1;
+  const tg = ctx.createLinearGradient(mid.x - nrm.x * ws * lightSide, mid.y - nrm.y * ws * lightSide, mid.x + nrm.x * ws * lightSide, mid.y + nrm.y * ws * lightSide);
+  tg.addColorStop(0, darken(look.top, 0.26));
+  tg.addColorStop(0.35, darken(look.top, 0.06));
+  tg.addColorStop(0.7, lighten(look.top, 0.15));
+  tg.addColorStop(1, darken(look.top, 0.04));
+  ctx.fillStyle = tg;
+  // The body itself: a smooth path through shoulders, waist and hips.
   ctx.beginPath();
-  ctx.moveTo(rig.shoulder.x + n.x * ws, rig.shoulder.y + n.y * ws);
-  ctx.lineTo(rig.shoulder.x - n.x * ws, rig.shoulder.y - n.y * ws);
-  ctx.lineTo(rig.hip.x - n.x * wh, rig.hip.y - n.y * wh);
-  ctx.lineTo(rig.hip.x + n.x * wh, rig.hip.y + n.y * wh);
+  const top = ((side: number) => P(rig.shoulder, ws, side));
+  const waist = ((side: number) => P(mid, wm, side));
+  const bot = ((side: number) => P(rig.hip, wh, side));
+  ctx.moveTo(top(1).x, top(1).y);
+  ctx.quadraticCurveTo(waist(1).x * 1.0 + (waist(1).x - mid.x) * 0.06, waist(1).y + (waist(1).y - mid.y) * 0.06, bot(1).x, bot(1).y);
+  ctx.quadraticCurveTo(rig.hip.x - axis.x * T * 0.12, rig.hip.y - axis.y * T * 0.12, bot(-1).x, bot(-1).y);
+  ctx.quadraticCurveTo(waist(-1).x + (waist(-1).x - mid.x) * 0.06, waist(-1).y + (waist(-1).y - mid.y) * 0.06, top(-1).x, top(-1).y);
+  ctx.quadraticCurveTo(rig.shoulder.x + axis.x * T * 0.1, rig.shoulder.y + axis.y * T * 0.1, top(1).x, top(1).y);
   ctx.closePath();
   ctx.fill();
+  // Rounded shoulder caps so the sleeves join the body softly.
+  for (const i of [0, 1] as const) ball(ctx, rig.sh[i], T * 0.1, i === 1 ? darken(look.top, 0.2) : look.top, 0.7);
+  // A darker hem along the bottom edge.
+  ctx.strokeStyle = darken(look.top, 0.18);
+  ctx.lineWidth = T * 0.035;
+  ctx.beginPath();
+  ctx.moveTo(bot(1).x - axis.x * T * 0.03, bot(1).y - axis.y * T * 0.03);
+  ctx.lineTo(bot(-1).x - axis.x * T * 0.03, bot(-1).y - axis.y * T * 0.03);
   ctx.stroke();
 
   // Neck and head.
   const r = rig.headRadius;
   const up = unit(sub(rig.head, rig.shoulder));
-  limb(ctx, rig.shoulder, { x: rig.head.x - up.x * r * 0.7, y: rig.head.y - up.y * r * 0.7 }, T * 0.082, T * 0.07, darken(skin, 0.06));
+  solid(ctx, rig.shoulder, { x: rig.head.x - up.x * r * 0.7, y: rig.head.y - up.y * r * 0.7 }, T * 0.082, T * 0.07, darken(skin, 0.05), 0.9);
+  // Collar shadow where the neck meets the top.
+  ctx.fillStyle = "rgba(0,0,0,0.18)";
+  ctx.beginPath();
+  ctx.ellipse(rig.shoulder.x + up.x * T * 0.02, rig.shoulder.y + up.y * T * 0.02, T * 0.1, T * 0.045, Math.atan2(nrm.y, nrm.x), 0, Math.PI * 2);
+  ctx.fill();
 
   const hx = rig.head.x;
   const hy = rig.head.y;
+  const hairDark = darken(look.hair, 0.12);
   if (look.hairStyle === "long") {
-    ctx.fillStyle = darken(look.hair, 0.05);
+    const hg = ctx.createLinearGradient(hx, hy - r, hx, hy + r * 2.7);
+    hg.addColorStop(0, lighten(look.hair, 0.06));
+    hg.addColorStop(1, hairDark);
+    ctx.fillStyle = hg;
     ctx.beginPath();
-    ctx.ellipse(hx - f * r * 0.5, hy + r * 0.95, r * 0.78, r * 1.75, f * 0.08, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  if (look.hairStyle === "bun") {
-    disc(ctx, { x: hx - f * r * 0.55, y: hy - r * 1.05 }, r * 0.46, look.hair);
-  }
-  // Ear, then the face.
-  disc(ctx, { x: hx - f * r * 0.12, y: hy + r * 0.08 }, r * 0.17, darken(skin, 0.1));
-  const face = ctx.createRadialGradient(hx - f * r * 0.2, hy - r * 0.3, r * 0.1, hx, hy, r * 1.05);
-  face.addColorStop(0, lighten(skin, 0.1));
-  face.addColorStop(1, skin);
-  disc(ctx, rig.head, r, face);
-  disc(ctx, { x: hx + f * r * 0.98, y: hy + r * 0.12 }, r * 0.11, skin); // nose, in profile
-  if (look.hairStyle !== "none") {
-    const a0 = Math.PI * 0.93;
-    const a1 = Math.PI * 2.07;
-    ctx.fillStyle = look.hair;
-    ctx.beginPath();
-    ctx.arc(hx, hy, r * 1.06, a0, a1, false);
-    ctx.quadraticCurveTo(hx + f * r * 0.1, hy - r * 0.38, hx + Math.cos(a0) * r * 1.06, hy + Math.sin(a0) * r * 1.06);
+    ctx.moveTo(hx - f * r * 0.1, hy - r * 0.9);
+    ctx.bezierCurveTo(hx - f * r * 1.5, hy - r * 0.4, hx - f * r * 1.45, hy + r * 1.8, hx - f * r * 0.7, hy + r * 2.5);
+    ctx.quadraticCurveTo(hx - f * r * 0.1, hy + r * 2.7, hx + f * r * 0.1, hy + r * 1.2);
     ctx.closePath();
     ctx.fill();
   }
-  // Eye, brow and a small smile.
-  ctx.fillStyle = "#1B1B1F";
+  if (look.hairStyle === "bun") ball(ctx, { x: hx - f * r * 0.55, y: hy - r * 1.05 }, r * 0.46, look.hair, 0.9);
+
+  // Ear behind the face, then the face as a lit sphere.
+  ball(ctx, { x: hx - f * r * 0.16, y: hy + r * 0.1 }, r * 0.2, darken(skin, 0.08), 0.8);
+  ball(ctx, rig.head, r, skin, 1);
+  // A soft nose, a blush on the cheek and a gentle jaw shadow.
+  ball(ctx, { x: hx + f * r * 0.96, y: hy + r * 0.14 }, r * 0.12, skin, 0.9);
+  const cheek = ctx.createRadialGradient(hx + f * r * 0.34, hy + r * 0.42, 0, hx + f * r * 0.34, hy + r * 0.42, r * 0.34);
+  cheek.addColorStop(0, "rgba(232,110,110,0.30)");
+  cheek.addColorStop(1, "rgba(232,110,110,0)");
+  ctx.fillStyle = cheek;
   ctx.beginPath();
-  ctx.ellipse(hx + f * r * 0.46, hy + r * 0.02, r * 0.075, r * 0.1, 0, 0, Math.PI * 2);
+  ctx.arc(hx + f * r * 0.34, hy + r * 0.42, r * 0.34, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = "rgba(27,27,31,0.55)";
-  ctx.lineWidth = Math.max(1.5, r * 0.06);
+
+  if (look.hairStyle !== "none") {
+    const hg = ctx.createLinearGradient(hx - r, hy - r, hx + r, hy);
+    hg.addColorStop(0, lighten(look.hair, 0.14));
+    hg.addColorStop(0.5, look.hair);
+    hg.addColorStop(1, hairDark);
+    ctx.fillStyle = hg;
+    const a0 = Math.PI * 0.9;
+    const a1 = Math.PI * 2.1;
+    ctx.beginPath();
+    ctx.arc(hx, hy, r * 1.07, a0, a1, false);
+    ctx.bezierCurveTo(hx + f * r * 0.9, hy - r * 0.2, hx + f * r * 0.2, hy - r * 0.55, hx - f * r * 0.15, hy - r * 0.25);
+    ctx.bezierCurveTo(hx - f * r * 0.6, hy - r * 0.1, hx + Math.cos(a0) * r * 1.07, hy + Math.sin(a0) * r * 0.6, hx + Math.cos(a0) * r * 1.07, hy + Math.sin(a0) * r * 1.07);
+    ctx.closePath();
+    ctx.fill();
+    // A glossy sheen across the hair.
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = r * 0.1;
+    ctx.beginPath();
+    ctx.arc(hx, hy, r * 0.9, Math.PI * 1.15, Math.PI * 1.6, false);
+    ctx.stroke();
+  }
+
+  // Eye with a catch-light, a soft brow and a gentle smile.
+  const ex = hx + f * r * 0.44;
+  const ey = hy + r * 0.04;
+  ctx.fillStyle = "#231C19";
   ctx.beginPath();
-  ctx.moveTo(hx + f * r * 0.34, hy - r * 0.2);
-  ctx.lineTo(hx + f * r * 0.6, hy - r * 0.23);
+  ctx.ellipse(ex, ey, r * 0.085, r * 0.115, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.beginPath();
+  ctx.arc(ex + r * 0.03, ey - r * 0.04, r * 0.03, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = darken(look.hair, 0.1);
+  ctx.lineWidth = Math.max(1.8, r * 0.075);
+  ctx.beginPath();
+  ctx.moveTo(hx + f * r * 0.3, hy - r * 0.18);
+  ctx.quadraticCurveTo(hx + f * r * 0.46, hy - r * 0.3, hx + f * r * 0.64, hy - r * 0.2);
   ctx.stroke();
+  ctx.strokeStyle = darken(skin, 0.42);
+  ctx.lineWidth = Math.max(1.6, r * 0.06);
   ctx.beginPath();
-  ctx.arc(hx + f * r * 0.5, hy + r * 0.3, r * 0.2, Math.PI * 0.15, Math.PI * 0.85, false);
+  ctx.arc(hx + f * r * 0.5, hy + r * 0.3, r * 0.19, Math.PI * 0.18, Math.PI * 0.82, false);
   ctx.stroke();
 
   // Near side last, in front of the body.
@@ -589,7 +714,6 @@ export function drawAvatar(ctx: CanvasRenderingContext2D, w: number, h: number, 
   arm(0, false);
   ctx.restore();
 }
-
 
 /**
  * Hides the real person behind the avatar, like a video-call avatar: the room stays,

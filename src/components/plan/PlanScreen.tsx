@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Card, Pill, ProgressBar, btnSecondary, eyebrow } from "@/components/ui/kit";
 import { ExerciseRow } from "@/components/plan/ExerciseRow";
+import { BodyAreaIcon } from "@/components/BodyAreaIcon";
 import { planFor } from "@/data/catalog";
 import { stageDescription, stageOrder } from "@/data/exercises";
 import {
@@ -65,7 +66,10 @@ export function PlanScreen() {
           );
         })}
       </div>
-      <p className="font-sans text-xs text-ink/55">{shape.condition.name}</p>
+      <div className="flex items-center gap-3 pt-1">
+        <BodyAreaIcon slug={shape.condition.areaSlug} className="h-11 w-11 shrink-0 drop-shadow-[0_4px_10px_rgba(52,140,170,0.16)]" />
+        <p className="font-sans text-sm font-bold text-ink/75">{shape.condition.name}</p>
+      </div>
 
       {shape.staged && current ? (
         <>
@@ -193,22 +197,33 @@ export function PlanScreen() {
         )}
         <p>
           {profile.account
-            ? `Signed in with ${profile.account.provider === "apple" ? "Apple" : "Google"}`
+            ? profile.account.email
+              ? `Signed in as ${profile.account.email}`
+              : `Signed in with ${profile.account.provider === "apple" ? "Apple" : profile.account.provider === "google" ? "Google" : "email"}`
             : "Not signed in"}
           {left !== null ? ` · ${left > 0 ? `${left} trial days left` : "trial ended"}` : ""}
           {" · "}
           <button
             type="button"
             onClick={() => {
-              if (window.confirm("Sign out and clear this phone's plan? Your exercise history stays on this phone.")) {
-                signOut();
-                window.location.href = "/welcome";
+              const message = profile.account?.userId
+                ? "Sign out? Your plan and history are saved to your account and come back when you sign in."
+                : "Sign out and clear this phone's plan? Your exercise history stays on this phone.";
+              if (window.confirm(message)) {
+                void signOut().then(() => {
+                  window.location.href = "/welcome";
+                });
               }
             }}
             className="font-bold underline"
           >
             {profile.account ? "Sign out" : "Start over"}
           </button>
+        </p>
+        <p>
+          <Link href="/settings#help" className="font-bold underline">
+            Help, feedback or report pain
+          </Link>
         </p>
         <p>Programme from NHS Lanarkshire PFPS guidance. Confirm against the source before clinical use.</p>
       </div>

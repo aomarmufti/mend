@@ -7,6 +7,7 @@
  */
 
 import { writeRaw } from "@/lib/store";
+import { track } from "@/lib/analytics";
 
 const STORAGE_KEY = "mend:exercise-log:v1";
 const MAX_RECORDS = 500;
@@ -36,6 +37,8 @@ export interface ExerciseRecord {
    * rep, so this is what the user was shown.
    */
   setDetails?: SetDetail[];
+  /** The reps or sets this session asked for, so the dose can be judged against it. */
+  target?: number;
   /** Longest single hold in this record, for holds. */
   bestHoldMs?: number;
   /** Added by "sample history" for a presentation, so it can be labelled and removed. */
@@ -86,6 +89,11 @@ export function logExercise(
   };
   // Newest first, capped so a long-running prototype cannot fill storage.
   write([full, ...read()].slice(0, MAX_RECORDS));
+  // No exercise or condition names: those would say what is wrong with someone.
+  track("exercise_completed", {
+    camera: record.avgScore !== null && !record.selfReported,
+    sets: record.sets,
+  });
   return full;
 }
 

@@ -17,6 +17,7 @@ import type { Stage } from "@/data/exercises";
 import { stageOrder } from "@/data/exercises";
 import { cachedSnapshot, readRaw, subscribe, writeRaw } from "@/lib/store";
 import { ACTIVE_CONDITION_KEY, writeActiveCondition } from "@/lib/activeCondition";
+import { BILLING_ENABLED, BILLING_KEY, isEntitled, readSubscription, type Subscription } from "@/lib/cloud/billing";
 
 const KEY = "mend:profile:v1";
 
@@ -25,7 +26,16 @@ export const TRIAL_DAYS = 14;
 /** The two exercises anyone can try without an account. */
 export const FREE_EXERCISES = ["standing-quad-stretch", "standing-calf-stretch"] as const;
 
-export type Provider = "apple" | "google";
+export type Provider = "apple" | "google" | "email";
+
+export interface Account {
+  provider: Provider;
+  signedInAt: number;
+  /** The Supabase user id. Absent for the device-only sign-in used when no auth provider is configured. */
+  userId?: string;
+  email?: string | null;
+  name?: string | null;
+}
 
 export interface Plan {
   conditionSlug: string;
@@ -36,7 +46,7 @@ export interface Plan {
 
 export interface Profile {
   /** Null until they sign in. A free-preview user has `preview` set instead. */
-  account: { provider: Provider; signedInAt: number } | null;
+  account: Account | null;
   /** Chose "Try for free, no sign-up" on the welcome screen. */
   preview: boolean;
   trialStartedAt: number | null;
@@ -47,6 +57,11 @@ export interface Profile {
   notifyAreas: string[];
   /** Pain recorded during setup, before the first session. */
   baselinePain: number | null;
+  /**
+   * The account's subscription, from the server. Read alongside the profile
+   * but never stored in it.
+   */
+  subscription?: Subscription | null;
 }
 
 const EMPTY: Profile = {
@@ -78,7 +93,8 @@ function parse(raw: string | null): Profile {
 }
 
 export function readProfile(): Profile {
-  const profile = parse(readRaw(KEY));
+  const stored = parse(readRaw(KEY));
+  const profile = { ...stored, subscription: readSubscription(stored.account?.userId) };
   // Someone who picked a condition before plans existed has an active
   // condition and no plan list. Treat that condition as their one plan.
   const legacy = readRaw(ACTIVE_CONDITION_KEY);
@@ -89,14 +105,17 @@ export function readProfile(): Profile {
 }
 
 function write(next: Profile) {
-  writeRaw(KEY, JSON.stringify(next));
+  // The subscription is the server's; it is never written into the profile.
+  const { subscription: _subscription, ...stored } = next;
+  void _subscription;
+  writeRaw(KEY, JSON.stringify(stored));
 }
 
 function update(fn: (p: Profile) => Profile) {
   write(fn(readProfile()));
 }
 
-const profileSnapshot = cachedSnapshot([KEY, ACTIVE_CONDITION_KEY], readProfile);
+const profileSnapshot = cachedSnapshot([KEY, ACTIVE_CONDITION_KEY, BILLING_KEY], readProfile);
 
 export function useProfile(): Profile {
   return useSyncExternalStore(subscribe, profileSnapshot, () => EMPTY);
@@ -113,15 +132,53 @@ export function useHydrated(): boolean {
 
 // ---- actions ---------------------------------------------------------------
 
+/**
+ * Device-only sign-in, used when the deployment has no auth provider switched
+ * on (a local demo). Real accounts come from `setAccount`.
+ */
 export function signIn(provider: Provider) {
   update((p) => ({ ...p, account: { provider, signedInAt: Date.now() }, preview: false }));
+}
+
+/** Record the signed-in account, from the auth session. */
+export function setAccount(account: Account | null) {
+  const current = readProfile().account;
+  if (
+    current?.userId === account?.userId &&
+    current?.email === account?.email &&
+    current?.name === account?.name &&
+    current?.provider === account?.provider
+  )
+    return;
+  update((p) => ({ ...p, account, preview: account ? false : p.preview }));
 }
 
 export function startPreview() {
   update((p) => ({ ...p, preview: true }));
 }
 
-export function signOut() {
+/**
+ * Sign out. With a real account this also clears this device's copy of the
+ * user's data (it is safe in their account), so the next person to use the
+ * phone sees nothing of theirs. A device-only user keeps their history, as
+ * before, and only loses the plan.
+ */
+export async function signOut() {
+  const real = !!readProfile().account?.userId;
+  if (real) {
+    const [{ supabase }, { clearLocalData, flush, stopSync }, { clearSubscription }] = await Promise.all([
+      import("@/lib/cloud/supabase"),
+      import("@/lib/cloud/sync"),
+      import("@/lib/cloud/billing"),
+    ]);
+    // Upload anything not yet saved before the session goes.
+    await flush().catch(() => {});
+    await supabase()?.auth.signOut();
+    stopSync();
+    clearLocalData();
+    clearSubscription();
+    return;
+  }
   writeRaw(KEY, null);
   writeActiveCondition(null);
 }
@@ -191,6 +248,11 @@ export function setStage(conditionSlug: string, stage: Stage) {
 // ---- derived ---------------------------------------------------------------
 
 export function trialDaysLeft(p: Profile, now = Date.now()): number | null {
+  if (BILLING_ENABLED || p.subscription) {
+    const s = p.subscription;
+    if (!s || s.status !== "trialing" || !s.trialEnd) return null;
+    return Math.max(0, Math.ceil((s.trialEnd - now) / 86_400_000));
+  }
   if (p.trialStartedAt === null) return null;
   const ms = p.trialStartedAt + TRIAL_DAYS * 86_400_000 - now;
   return Math.max(0, Math.ceil(ms / 86_400_000));
@@ -198,11 +260,17 @@ export function trialDaysLeft(p: Profile, now = Date.now()): number | null {
 
 /**
  * "full" unlocks every plan; "free" is the two-exercise preview. A signed-in
- * user on an active trial is full. Anyone else, including a trial that has
- * run out, is free: their history stays, new sessions narrow to the preview.
+ * user with a live subscription (trialing, active, or a card being retried) is
+ * full. Anyone else, including a lapsed subscription, is free: their history
+ * stays, new sessions narrow to the preview.
+ *
+ * Where billing is not switched on (a demo deployment), the old device-only
+ * trial still applies so the flow can be shown end to end.
  */
 export function entitlement(p: Profile, now = Date.now()): "full" | "free" {
   if (!p.account) return "free";
+  if (isEntitled(p.subscription ?? null)) return "full";
+  if (BILLING_ENABLED) return "free";
   const left = trialDaysLeft(p, now);
   return left !== null && left > 0 ? "full" : "free";
 }

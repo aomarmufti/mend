@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { track } from "@/lib/analytics";
 import { LogoMark } from "@/components/brand/Logo";
 import { Pill } from "@/components/ui/kit";
 import { LiveCoachPreview } from "@/components/welcome/LiveCoachPreview";
@@ -9,6 +11,7 @@ import { startPreview } from "@/lib/profile";
 
 export function WelcomeScreen() {
   const router = useRouter();
+  useEffect(() => track("welcome_viewed"), []);
 
   return (
     <div className="relative mx-auto flex min-h-[100dvh] max-w-md flex-col overflow-hidden bg-night text-white">
@@ -41,12 +44,13 @@ export function WelcomeScreen() {
           Physio-led exercise plans, with a camera coach that checks your form as you go.
         </p>
 
-        <SignInButtons />
+        <SignInButtons dark />
 
         <button
           type="button"
           onClick={() => {
             startPreview();
+            track("preview_started");
             router.push("/try");
           }}
           className="mt-4 font-sans text-sm font-bold text-white underline underline-offset-4"

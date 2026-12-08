@@ -17,6 +17,12 @@ import {
 import { addDemoHistory, removeDemoHistory, useDemoActive } from "@/lib/demoData";
 import { useAllRecords } from "@/lib/progress";
 import { useActivePlan } from "@/lib/usePlan";
+import { AccountCard } from "@/components/settings/AccountCard";
+import { ReminderCard } from "@/components/settings/ReminderCard";
+import { FeedbackCard } from "@/components/settings/FeedbackCard";
+import { setAnalyticsEnabled, useAnalyticsEnabled } from "@/lib/analytics";
+import { useProfile } from "@/lib/profile";
+import { deleteCloudData } from "@/lib/cloud/sync";
 
 const KEYS_PREFIX = "mend:";
 
@@ -121,11 +127,18 @@ export default function SettingsPage() {
 
   const setLook = (patch: Partial<AvatarLook>) => setPrefs({ look: { ...prefs.look, ...patch } });
 
-  const wipe = (message: string) => {
-    if (window.confirm(message)) {
-      deleteAll();
-      router.replace("/welcome");
+  const signedIn = !!useProfile().account?.userId;
+  const analytics = useAnalyticsEnabled();
+
+  const wipe = async (message: string) => {
+    if (!window.confirm(message)) return;
+    // Signed in, the data also lives in the account: remove that copy first.
+    if (signedIn && !(await deleteCloudData())) {
+      window.alert("We couldn't reach the server, so nothing was deleted. Check your connection and try again.");
+      return;
     }
+    deleteAll();
+    router.replace("/welcome");
   };
 
   return (
@@ -135,7 +148,11 @@ export default function SettingsPage() {
       </Link>
       <h1 className="mt-3 font-display text-3xl font-extrabold">Settings</h1>
 
-      <Card className="mt-6 p-5">
+      <AccountCard />
+
+      <ReminderCard />
+
+      <Card className="mt-4 p-5">
         <h2 className="font-display text-lg font-extrabold">Coach</h2>
         <div className="divide-y divide-ink/10">
           <Toggle label="Spoken cues" hint="The coach talks you through each hold" on={prefs.voice} onChange={(v) => setPrefs({ voice: v })} />
@@ -224,7 +241,9 @@ export default function SettingsPage() {
       <Card className="mt-4 p-5">
         <h2 className="font-display text-lg font-extrabold">Your data</h2>
         <p className="mt-2 text-sm text-ink/70">
-          Everything stays on this device. The camera is never recorded.
+          {signedIn
+            ? "Your plan, history and pain log are saved to your account so they follow you to any device. The camera is never recorded or uploaded."
+            : "Everything stays on this device. The camera is never recorded."}
           {consent && ` You agreed to health data use on ${new Date(consent.at).toLocaleDateString("en-GB")}.`}
         </p>
         <p className="mt-3 text-sm">
@@ -236,6 +255,12 @@ export default function SettingsPage() {
             Terms of use
           </Link>
         </p>
+        <Toggle
+          label="Share anonymous usage data"
+          hint="Which screens are used and how quickly the camera starts, with no health data and nothing that identifies you"
+          on={analytics}
+          onChange={setAnalyticsEnabled}
+        />
         <button type="button" className={`${btnSecondary} mt-4 w-full`} onClick={downloadData}>
           Download my data
         </button>
@@ -245,18 +270,32 @@ export default function SettingsPage() {
         <button
           type="button"
           className={`${btnSecondary} mt-2.5 w-full`}
-          onClick={() => wipe("Withdraw consent? Reknit will stop using your health data and delete everything stored on this device.")}
+          onClick={() =>
+            void wipe(
+              signedIn
+                ? "Withdraw consent? Reknit will stop using your health data and delete it from your account and this device."
+                : "Withdraw consent? Reknit will stop using your health data and delete everything stored on this device.",
+            )
+          }
         >
           Withdraw consent
         </button>
         <button
           type="button"
           className={`${btnSecondary} mt-2.5 w-full`}
-          onClick={() => wipe("Delete all your Reknit data from this device? This cannot be undone.")}
+          onClick={() =>
+            void wipe(
+              signedIn
+                ? "Delete all your Reknit data from your account and this device? Your account stays open. This cannot be undone."
+                : "Delete all your Reknit data from this device? This cannot be undone.",
+            )
+          }
         >
           Delete all my data
         </button>
       </Card>
+
+      <FeedbackCard />
 
       <Card className="mt-4 p-5">
         <h2 className="font-display text-lg font-extrabold">About</h2>

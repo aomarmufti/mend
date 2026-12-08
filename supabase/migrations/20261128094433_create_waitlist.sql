@@ -1,4 +1,4 @@
--- Waitlist for the landing page. Already applied to the "reknit" Supabase project.
+-- Waitlist for the landing page. Applied to the "reknit" Supabase project as migration 20261128094433.
 -- Anyone can add an address (public form); nobody but the project owner can read, change or delete them.
 create table public.waitlist (
   id uuid primary key default gen_random_uuid(),

@@ -61,8 +61,7 @@ export function ConsentGate({ children }: { children: React.ReactNode }) {
       <button
         type="button"
         onClick={() => {
-          signOut();
-          router.replace("/welcome");
+          void signOut().then(() => router.replace("/welcome"));
         }}
         className={`${btnSecondary} mt-2.5 w-full`}
       >
