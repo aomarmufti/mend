@@ -5,3 +5,8 @@ export function isIOS(): boolean {
   if (/iPhone|iPad|iPod/.test(ua)) return true;
   return /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
 }
+
+/** Running inside the Reknit iPhone app (the Capacitor shell) rather than a browser. */
+export function isNativeShell(): boolean {
+  return typeof window !== "undefined" && "Capacitor" in window;
+}

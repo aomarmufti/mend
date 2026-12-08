@@ -45,7 +45,7 @@ async function sendConfirmation(to: string) {
 }
 
 /**
- * Stores a waitlist email in Supabase (table in supabase/waitlist.sql).
+ * Stores a waitlist email in Supabase (table in supabase/migrations/20261128094433_create_waitlist.sql).
  * Needs SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY on the server. The publishable
  * key is not a secret: row-level security lets it insert an address and nothing
  * else. Without the settings it says so plainly rather than pretending the

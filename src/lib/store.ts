@@ -35,7 +35,18 @@ export function readRaw(key: string): string | null {
   }
 }
 
-export function writeRaw(key: string, value: string | null) {
+/** Where a write came from: the app itself, or the cloud copy being applied. */
+export type WriteOrigin = "app" | "cloud";
+type WriteListener = (key: string, value: string | null, origin: WriteOrigin) => void;
+const writeListeners = new Set<WriteListener>();
+
+/** Hear about every write, so the signed-in copy in the cloud can follow it. */
+export function onWrite(listener: WriteListener): () => void {
+  writeListeners.add(listener);
+  return () => writeListeners.delete(listener);
+}
+
+export function writeRaw(key: string, value: string | null, origin: WriteOrigin = "app") {
   if (typeof window === "undefined") return;
   try {
     if (value === null) window.localStorage.removeItem(key);
@@ -43,7 +54,23 @@ export function writeRaw(key: string, value: string | null) {
   } catch {
     /* private mode / quota: the app still works, it just won't remember */
   }
+  writeListeners.forEach((l) => l(key, value, origin));
   notify();
+}
+
+/** Every key the app keeps on this device. */
+export function appKeys(): string[] {
+  if (typeof window === "undefined") return [];
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith("mend:")) keys.push(k);
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  return keys;
 }
 
 /**
