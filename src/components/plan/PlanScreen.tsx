@@ -220,6 +220,11 @@ export function PlanScreen() {
             {profile.account ? "Sign out" : "Start over"}
           </button>
         </p>
+        <p>
+          <Link href="/settings#help" className="font-bold underline">
+            Help, feedback or report pain
+          </Link>
+        </p>
         <p>Programme from NHS Lanarkshire PFPS guidance. Confirm against the source before clinical use.</p>
       </div>
     </div>

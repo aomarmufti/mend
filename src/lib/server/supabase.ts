@@ -70,3 +70,30 @@ export function restAsService(path: string, init: RequestInit = {}): Promise<Res
     cache: "no-store",
   });
 }
+
+/** Insert rows with the publishable key into a table that allows anonymous inserts only. */
+export function insertPublic(table: string, rows: unknown): Promise<Response> {
+  return fetch(`${URL}/rest/v1/${table}`, {
+    method: "POST",
+    headers: { apikey: PUBLIC_KEY, "content-type": "application/json", prefer: "return=minimal" },
+    body: JSON.stringify(rows),
+    cache: "no-store",
+  });
+}
+
+/** A crude per-instance rate limit, keyed by the caller's address. */
+export function rateLimiter(max: number, windowMs: number) {
+  const hits = new Map<string, { n: number; start: number }>();
+  return (req: Request): boolean => {
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+    const now = Date.now();
+    const h = hits.get(ip);
+    if (!h || now - h.start > windowMs) {
+      if (hits.size > 5000) hits.clear();
+      hits.set(ip, { n: 1, start: now });
+      return false;
+    }
+    h.n += 1;
+    return h.n > max;
+  };
+}

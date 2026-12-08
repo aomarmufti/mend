@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isEntitled, refreshSubscription } from "@/lib/cloud/billing";
+import { track } from "@/lib/analytics";
 import { btnPrimary } from "@/components/ui/kit";
 import { LogoMark } from "@/components/brand/Logo";
 
@@ -27,6 +28,7 @@ function Return() {
       for (let i = 0; i < 10 && live; i++) {
         const sub = await refreshSubscription();
         if (isEntitled(sub)) {
+          track("subscribed", { status: sub!.status });
           router.replace(dest);
           return;
         }

@@ -48,7 +48,7 @@ import type { MoveNetDetector } from "@/components/coach/movenet";
 import { getDemo } from "@/components/coach/exerciseDemos";
 import { logExercise, type SetDetail } from "@/lib/exerciseLog";
 import { readActiveConditionSlug } from "@/lib/activeCondition";
-import { isIOS } from "@/lib/device";
+import { coachVideoConstraints, isIOS } from "@/lib/device";
 import { SetupGuide } from "@/components/coach/SetupGuide";
 import { SetStrip } from "@/components/coach/SetStrip";
 import { AvatarAnimator, FigureCover, type AvatarLook } from "@/components/coach/avatar";
@@ -57,6 +57,7 @@ import { getReadyFor } from "@/data/getReady";
 import { GUIDE_PLAYS, readTips, setTips } from "@/lib/tips";
 import { subscribe as subscribeStore } from "@/lib/store";
 import { markCompletedToday } from "@/lib/localSession";
+import { deviceProps, track } from "@/lib/analytics";
 import { setPrefs, usePrefs } from "@/lib/prefs";
 import { VOICE, stopSpeaking, tone } from "@/components/coach/coachVoice";
 import { Pill, Ring, btnPrimary } from "@/components/ui/kit";
@@ -523,7 +524,34 @@ export function HoldCoach({
   );
   const [showRef, setShowRef] = useState(true);
 
+  // Start-up telemetry for this run of the coach (Shortcut 107): how long the
+  // camera and model took, how long lining up took, and how it ended. Sent
+  // once, anonymously, when the coach closes.
+  const telemetryRef = useRef({
+    t0: 0,
+    modelMs: -1,
+    readyMs: -1,
+    firstHitFrame: -1,
+    outcome: "exited" as "exited" | "done" | "timer" | "error",
+    error: "",
+  });
+  const useTimerInstead = () => {
+    telemetryRef.current.outcome = "timer";
+    stopSpeaking();
+    onUseTimer?.();
+  };
+
   const setStatus = (s: Status) => {
+    const t = telemetryRef.current;
+    const elapsed = Math.round(performance.now() - t.t0);
+    if (s === "requesting") t.t0 = performance.now();
+    else if (s === "lineup" && t.modelMs < 0) t.modelMs = elapsed;
+    else if (s === "calibrating" && t.readyMs < 0) t.readyMs = elapsed;
+    else if (s === "done" && t.outcome === "exited") t.outcome = "done";
+    else if (s === "error") {
+      t.outcome = "error";
+      t.error = statusRef.current === "requesting" ? "camera" : "model";
+    }
     statusRef.current = s;
     setStatusState(s);
   };
@@ -687,7 +715,7 @@ export function HoldCoach({
       setStatus("requesting");
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: coachVideoConstraints(),
           audio: false,
         });
       } catch (err) {
@@ -878,6 +906,7 @@ export function HoldCoach({
             if (landmarks) {
               hitsRef.current += 1;
               lastSeenRef.current = now;
+              if (telemetryRef.current.firstHitFrame < 0) telemetryRef.current.firstHitFrame = framesRef.current;
             }
           }
         } catch (err) {
@@ -1217,10 +1246,28 @@ export function HoldCoach({
       renderSkeleton(ctx, canvas, landmarks, side, good);
     }
 
+    // The same object for the whole run; the cleanup reports what it holds by then.
+    const telemetry = telemetryRef.current;
     start();
 
     return () => {
       cancelled = true;
+      const t = telemetry;
+      if (t.t0 > 0) {
+        track("coach_run", {
+          ...deviceProps(),
+          engine: engineKindRef.current,
+          delegate: engineKindRef.current === "mediapipe" ? delegateRef.current : null,
+          modelMs: t.modelMs >= 0 ? t.modelMs : null,
+          readyMs: t.readyMs >= 0 ? t.readyMs : null,
+          firstDetectionFrame: t.firstHitFrame >= 0 ? t.firstHitFrame : null,
+          lineupPassed: t.readyMs >= 0,
+          outcome: t.outcome,
+          error: t.error || null,
+          portrait: window.innerHeight > window.innerWidth,
+        });
+        t.t0 = 0;
+      }
       stopSpeaking();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       landmarkerRef.current?.close();
@@ -1366,7 +1413,7 @@ export function HoldCoach({
           <div className="flex flex-1 flex-col items-center justify-center px-4 text-center">
             <p className="font-sans text-base font-bold">{error}</p>
             {onUseTimer && (
-              <button type="button" onClick={() => { stopSpeaking(); onUseTimer(); }} className={`${btnPrimary} mt-6`}>
+              <button type="button" onClick={useTimerInstead} className={`${btnPrimary} mt-6`}>
                 Use the timer instead
               </button>
             )}
@@ -1462,10 +1509,7 @@ export function HoldCoach({
                 {onUseTimer && (
                   <button
                     type="button"
-                    onClick={() => {
-                      stopSpeaking();
-                      onUseTimer();
-                    }}
+                    onClick={useTimerInstead}
                     className="font-sans text-xs font-bold text-white underline underline-offset-4"
                   >
                     Use the timer instead

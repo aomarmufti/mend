@@ -12,6 +12,7 @@ import {
 import { useRouter } from "next/navigation";
 import { Card, Pill, ProgressBar, btnPrimary, eyebrow } from "@/components/ui/kit";
 import { SignInButtons } from "@/components/flow/SignInButtons";
+import { track } from "@/lib/analytics";
 import { planFor, sessionFor, sessionMinutes } from "@/data/catalog";
 import {
   TRIAL_DAYS,
@@ -50,7 +51,11 @@ export function PlanReady({ conditionSlug, adding }: { conditionSlug: string; ad
 
   const finish = (withTrial: boolean) => {
     setReminder(time || null);
-    if (withTrial) startTrial();
+    if (withTrial) {
+      startTrial();
+      track("trial_started", { billing: "device" });
+    }
+    track("plan_created", { adding });
     addPlan(conditionSlug);
     router.push("/today");
   };
@@ -58,6 +63,8 @@ export function PlanReady({ conditionSlug, adding }: { conditionSlug: string; ad
   const subscribe = async () => {
     setReminder(time || null);
     addPlan(conditionSlug);
+    track("plan_created", { adding });
+    track("checkout_started", { plan: billing?.annual ? plan_ : "monthly", trial: !trialUsed });
     setBusy(true);
     setPayError(null);
     const e = await startCheckout(billing?.annual ? plan_ : "monthly", "/today");

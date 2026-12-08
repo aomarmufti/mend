@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PoseLandmarker as PoseLandmarkerType } from "@mediapipe/tasks-vision";
 import { meanLuminance } from "@/components/coach/setupCheck";
 import { btnPrimary } from "@/components/ui/kit";
+import { coachVideoConstraints } from "@/lib/device";
 
 /**
  * Camera self-test. Runs the pose model every way the coach could run it
@@ -71,7 +72,7 @@ export function CameraCheck() {
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: coachVideoConstraints(),
           audio: false,
         });
       } catch (err) {
