@@ -6,6 +6,7 @@ import { supabase } from "@/lib/cloud/supabase";
 import { startSync, stopSync, trackWrites } from "@/lib/cloud/sync";
 import { clearSubscription, refreshSubscription } from "@/lib/cloud/billing";
 import { readProfile, setAccount, type Provider } from "@/lib/profile";
+import { refreshPush } from "@/lib/push";
 import { track, trackAppOpen } from "@/lib/analytics";
 
 function providerOf(session: Session): Provider {
@@ -55,6 +56,8 @@ export function AuthSync() {
             });
           });
           void refreshSubscription();
+          // Link this browser's reminder to the account, so it is skipped on days already done.
+          void refreshPush(readProfile().reminder);
         }
       } else if (current) {
         current = null;

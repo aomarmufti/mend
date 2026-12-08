@@ -9,6 +9,7 @@ import { reminderLabel, setReminder, useProfile } from "@/lib/profile";
 import { streakDetail, trainedDays, useAllRecords, useCompletedDates, usePainEntries } from "@/lib/progress";
 import { nextMilestone } from "@/lib/milestones";
 import { MOVE_UP_DAYS, MOVE_UP_PAIN_MAX, stageReadiness } from "@/lib/safety";
+import { PushReminderButton } from "@/components/reminders/PushReminderButton";
 import type { ActivePlan } from "@/lib/usePlan";
 
 function useTrainedLast14(): number {
@@ -92,6 +93,7 @@ export function NextUp({ active }: { active: ActivePlan }) {
               />
             </label>
           )}
+          <PushReminderButton time={time} className="mt-2" />
           <a
             href={icsHref}
             onClick={() => {

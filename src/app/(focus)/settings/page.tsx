@@ -18,6 +18,7 @@ import { addDemoHistory, removeDemoHistory, useDemoActive } from "@/lib/demoData
 import { useAllRecords } from "@/lib/progress";
 import { useActivePlan } from "@/lib/usePlan";
 import { AccountCard } from "@/components/settings/AccountCard";
+import { ReminderCard } from "@/components/settings/ReminderCard";
 import { FeedbackCard } from "@/components/settings/FeedbackCard";
 import { setAnalyticsEnabled, useAnalyticsEnabled } from "@/lib/analytics";
 import { useProfile } from "@/lib/profile";
@@ -148,6 +149,8 @@ export default function SettingsPage() {
       <h1 className="mt-3 font-display text-3xl font-extrabold">Settings</h1>
 
       <AccountCard />
+
+      <ReminderCard />
 
       <Card className="mt-4 p-5">
         <h2 className="font-display text-lg font-extrabold">Coach</h2>
