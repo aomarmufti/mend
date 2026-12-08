@@ -99,6 +99,10 @@ selling a digital subscription inside an iOS app except through in-app
 purchase, so before an App Store submission either hide the paywall in the
 native shell (`isNativeShell()` in `src/lib/device.ts`) or add in-app purchase.
 
+## 6. Daily reminder notifications (optional, about 10 minutes)
+
+See [reminders.md](reminders.md): three Vercel variables and one SQL snippet.
+
 ## How the data works
 
 - Signed in, everything the app used to keep only in the browser (plan,

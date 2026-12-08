@@ -48,6 +48,12 @@ const sections: { h: string; p: string[] }[] = [
     ],
   },
   {
+    h: "Reminder notifications",
+    p: [
+      "If you turn on daily notifications, we store the address your browser gives us for delivering them, your reminder time and your time zone, and, if you are signed in, your account, so we can skip the reminder on days you have already trained. The notification is delivered by your browser or phone maker's push service (for example Apple, Google or Mozilla) and never names your condition. Turning notifications off, or deleting your account, deletes this.",
+    ],
+  },
+  {
     h: "The waitlist",
     p: [
       "If you join the waitlist, we store your email address, and the page you joined from (for example a QR code), so we can send you a confirmation, invite you to try early versions of the app, and tell you when it is ready. We use it for nothing else and don't sell or share it. We use an email-sending service to deliver those emails, and it handles your address only for that. To have your address removed, email reknit.support@gmail.com.",

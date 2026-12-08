@@ -56,3 +56,38 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+// Daily reminder. The text never names the condition: it shows on a lock screen.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "Time for today's session", {
+      body: data.body || "Your exercises are ready.",
+      icon: "/brand/appstore/icon-192.png",
+      badge: "/brand/appstore/icon-192.png",
+      tag: "reknit-daily",
+      data: { url: data.url || "/today" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || "/today", self.location.origin);
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if (new URL(c.url).origin === target.origin && "focus" in c) {
+          c.navigate(target.href);
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(target.href);
+    }),
+  );
+});
