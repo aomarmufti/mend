@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Card, Pill, ProgressBar, btnSecondary, eyebrow } from "@/components/ui/kit";
 import { ExerciseRow } from "@/components/plan/ExerciseRow";
+import { BodyAreaIcon } from "@/components/BodyAreaIcon";
 import { planFor } from "@/data/catalog";
 import { stageDescription, stageOrder } from "@/data/exercises";
 import {
@@ -65,7 +66,10 @@ export function PlanScreen() {
           );
         })}
       </div>
-      <p className="font-sans text-xs text-ink/55">{shape.condition.name}</p>
+      <div className="flex items-center gap-3 pt-1">
+        <BodyAreaIcon slug={shape.condition.areaSlug} className="h-11 w-11 shrink-0 drop-shadow-[0_4px_10px_rgba(52,140,170,0.16)]" />
+        <p className="font-sans text-sm font-bold text-ink/75">{shape.condition.name}</p>
+      </div>
 
       {shape.staged && current ? (
         <>
