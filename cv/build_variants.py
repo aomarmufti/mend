@@ -27,6 +27,11 @@ SEEDS_PROD = proj("Seeds","CRM Platform for Tutoring","Next.js, Node.js, Postgre
 SEEDS_DELIV = proj("Seeds","CRM Platform for Tutoring","Next.js, Node.js, PostgreSQL, Stripe",[
  "Product owner and developer of a booking, billing and payouts platform for tutoring, integrating Stripe and Cal.com",
  "Wrote the Jira backlog (epics, user stories, acceptance criteria) and ran UAT across 7 user journeys"])
+SEEDS_PD = proj("Seeds","CRM Platform for Tutoring","Next.js, Node.js, PostgreSQL, Stripe",[
+ "Product owner and developer of a consumer booking, billing and payouts platform for tutoring",
+ "Integrated Stripe (payments, tutor payouts, webhooks) and Cal.com scheduling",
+ "Wrote the Jira backlog (epics, user stories, acceptance criteria) and ran UAT across 7 user journeys, including mobile",
+ "Built an admin revenue dashboard; used an AI-assisted UX and conversion-funnel review to find and fix signup and booking blockers"])
 BOOK_TECH = proj("AI/ML Book Recommendation App","NLP Recommender System","Python, scikit-learn, Streamlit",[
  "Built a recommendation engine using TF-IDF vectorisation and cosine similarity, achieving 80% match accuracy",
  "Cleaned and normalised raw text (deduplication, feature extraction); built a data pipeline for 11,000+ books",
@@ -85,6 +90,8 @@ V = {
  'AI_Engineer': page(['VOCAB','DASH','WORKIVA','HR','CRM'], BOOK_TECH+"\n"+RESEARCH+"\n"+SEEDS_TECH),
  'Product_Manager': page(['DASH','VOCAB','HR','CRM','WORKIVA'], SEEDS_PROD+"\n"+RESEARCH+"\n"+BOOK_ONE,
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, stakeholder presentations, Claude Code</p>'),
+ 'Product_Development_Manager': page(['DASH','VOCAB','HR','CRM','WORKIVA'], SEEDS_PD+"\n"+RESEARCH,
+     skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, UX and funnel review, stakeholder presentations, Claude Code</p>'),
  'Delivery_Program_Manager': page(['CRM','WORKIVA','DASH','HR','VOCAB'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
