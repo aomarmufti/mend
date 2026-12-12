@@ -3,7 +3,7 @@ base = pathlib.Path('cv.html').read_text()
 css = re.search(r'<style>(.*?)</style>', base, re.S).group(1).replace('url(fonts/', 'url(../fonts/')
 
 EY = dict(
- CRM="Data Delivery Lead on a $5M+ CRM data migration for a MENA client, working on-site in Riyadh: architected data connectivity with AWS Direct Connect to the client's on-premises Cloudera",
+ CRM="Data Delivery Lead on a $10M+ CRM data migration for a MENA client, working on-site in Riyadh: architected data connectivity with AWS Direct Connect to the client's on-premises Cloudera",
  VOCAB="Led the design, prototyping for an AI Arabic Vocab Test &amp; presented demo to the CEO of a leading Jordanian EdTech App, targeting up to 25% engagement uplift",
  WORKIVA="Built the API integration between Databricks &amp; Workiva - public sector; performed QA testing; delivered training on executing pipelines with Azure (ADLS &amp; ADF); successful team-delivery led to a £360k contract extension",
  DASH="Product Lead - owning MVP &amp; delivery of two Rshiny dashboards, illustrating a £1bn+ procurement spend - engineering transformation logic in Python (pandas); using a Databricks pipeline",
