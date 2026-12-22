@@ -28,6 +28,9 @@ import {
   type HoldSignal,
   type ReadabilityTracker,
 } from "@/components/coach/holdMath";
+import { RestingPlace, afterRep, evaluateAssisted, limbIndices, limbOf, measure, trunkLean } from "@/components/coach/assistedMath";
+import { OwnArm, PatientLock, tapToFrame, torsoOf } from "@/components/coach/patientLock";
+import { SET_REST_SEC, SHORT_REST_SEC, fillSide } from "@/data/strokeExercises";
 import {
   assessSetup,
   stepGate,
@@ -41,8 +44,8 @@ import {
   type SetupSpec,
 } from "@/components/coach/setupCheck";
 
-export type Framing = "side" | "front";
-export type Posture = "standing" | "lying";
+export type Framing = "side" | "front" | "any";
+export type Posture = "standing" | "sitting" | "lying";
 import { ReferenceLoop, type ReferenceClip } from "@/components/coach/ReferenceLoop";
 import { ExerciseDemo } from "@/components/coach/ExerciseDemo";
 import type { MoveNetDetector } from "@/components/coach/movenet";
@@ -61,7 +64,7 @@ import { GUIDE_PLAYS, readTips, setTips } from "@/lib/tips";
 import { subscribe as subscribeStore } from "@/lib/store";
 import { markCompletedToday } from "@/lib/localSession";
 import { deviceProps, track } from "@/lib/analytics";
-import { setPrefs, usePrefs } from "@/lib/prefs";
+import { readPrefs, setPrefs, usePrefs } from "@/lib/prefs";
 import { VOICE, sayCorrection, stopSpeaking, tone } from "@/components/coach/coachVoice";
 import { easeReading, initialSupport, initialVoice, stepVoice, type VoiceMemory } from "@/components/coach/formCoach";
 import { allRecords } from "@/lib/exerciseLog";
@@ -138,6 +141,13 @@ export interface HoldExerciseConfig {
   rep?: Partial<RepConfig>;
   /** Shown once, before calibration — how to position the camera. */
   setupHint: string;
+  /** For assisted exercises: how many sets of `targetReps`, one after another. */
+  sets?: number;
+  /** Pause for a short rest after this many reps. */
+  restEvery?: number;
+  /** Get-ready steps and set-up captions, with {side} / {other} still to fill in. */
+  ready?: string[];
+  guide?: [string, string, string];
 }
 
 interface Baselines {
@@ -212,6 +222,11 @@ interface UiState {
   paused: boolean;
   /** Seconds of rest left between sets, or null when not resting. */
   restSec: number | null;
+  /** How long this rest is in full, for the bar. */
+  restOf: number;
+  /** Bodies in the picture, and whether the patient has been lost among them. */
+  people: number;
+  lost: boolean;
   elapsedSec: number;
   reps: number;
   partials: number;
@@ -279,11 +294,12 @@ async function createLandmarker(
   PoseLandmarker: PoseLandmarkerClass,
   prefer: Delegate = "GPU",
   mode: DetectMode = "VIDEO",
+  numPoses = 1,
 ): Promise<{ landmarker: PoseLandmarkerType; delegate: Delegate }> {
   const options = (delegate: Delegate) => ({
     baseOptions: { modelAssetPath: MODEL_URL, delegate },
     runningMode: mode,
-    numPoses: 1,
+    numPoses,
     // MediaPipe needs a WebGL context even on the CPU delegate (it uploads
     // each frame as a texture). Left to itself, on Safari 17+ it makes one on
     // an OffscreenCanvas, which fails on some Macs: the GPU model won't load
@@ -409,11 +425,32 @@ export function HoldCoach({
   };
   // Before anything counts: which leg, and how to get into position. The camera runs behind
   // the card, but nothing starts until "I'm ready". Unilateral exercises then run once per leg.
-  const ready = getReadyFor(config.slug, config.setupHint);
+  // Assisted exercises follow one named side of one person, with a helper in the picture.
+  const movement = config.signal.kind === "assisted" ? config.signal.movement : null;
+  const assisted = movement !== null;
+  const ready = config.ready ? { sides: false, steps: config.ready } : getReadyFor(config.slug, config.setupHint);
   const readyGateRef = useRef(true);
   const [cardOpen, setCardOpen] = useState(true);
-  const [leg, setLeg] = useState<"left" | "right">("right");
-  const legRef = useRef<"left" | "right">("right");
+  const [leg, setLeg] = useState<"left" | "right">(() => (assisted ? (readPrefs().weakSide ?? "right") : "right"));
+  const legRef = useRef<"left" | "right">(leg);
+  // The weak side is never assumed: until it has been said once, the card waits for it.
+  const [sideKnown, setSideKnown] = useState(() => !assisted || readPrefs().weakSide !== null);
+  const lockRef = useRef(new PatientLock(posture));
+  const ownArmRef = useRef(new OwnArm());
+  /** Everyone found in the latest reading, and everyone in it who isn't the patient. */
+  const peopleRef = useRef<NormalizedLandmark[][]>([]);
+  const othersRef = useRef<NormalizedLandmark[][]>([]);
+  const lostRef = useRef(false);
+  const spokenPeopleRef = useRef(false);
+  const restingPlaceRef = useRef(new RestingPlace(movement ?? "elbowBend"));
+  const restingLeanRef = useRef<number | null>(null);
+  const restSumsRef = useRef({ value: 0, valueN: 0, lean: 0, leanN: 0 });
+  const totalSets = config.sets ?? 1;
+  const setIdxRef = useRef(0);
+  const [setIdx, setSetIdx] = useState(0);
+  const allDoneRef = useRef(false);
+  const restOfRef = useRef(REST_SEC);
+  const warnedAtRef = useRef(-Infinity);
   const [legIdx, setLegIdx] = useState(0);
   const legIdxRef = useRef(0);
   const legBaseRef = useRef(0);
@@ -421,6 +458,11 @@ export function HoldCoach({
   const chooseLeg = (l: "left" | "right") => {
     legRef.current = l;
     setLeg(l);
+    if (assisted) {
+      setSideKnown(true);
+      setPrefs({ weakSide: l });
+      ownArmRef.current.reset();
+    }
   };
   const imReady = () => {
     readyGateRef.current = false;
@@ -438,6 +480,7 @@ export function HoldCoach({
   // "That's it. Hold." once per hold: a wobble out and back in only gets the tone.
   const holdSpokenRef = useRef(false);
   const spokenUnreadableRef = useRef(false);
+  const lostSaidAtRef = useRef(-Infinity);
   const spokenLineupRef = useRef<{ text: string; at: number; count: number | null }>({ text: "", at: 0, count: null });
   const voiceOnRef = useRef(true);
   // Detection health, for the GPU -> CPU fallback and the "can't see you" help.
@@ -480,7 +523,26 @@ export function HoldCoach({
   const holdCue = cues[0] ?? "Hold the position.";
   // Posture is judged along the body's longer axis by assessSetup, so lying
   // and standing share one spec; only the orientation differs per exercise.
-  const setupSpec: SetupSpec = { ...DEFAULT_SETUP, orientation: framing };
+  const limbName = movement ? limbOf(movement) : "arm";
+  // For an assisted exercise the weak limb itself has to be readable: the strong
+  // one showing instead is not good enough, and the rest of the body (legs under
+  // a table) does not matter.
+  const setupSpecNow = (): SetupSpec => {
+    if (!movement) return { ...DEFAULT_SETUP, orientation: framing };
+    const [, joint, end] = limbIndices(movement, legRef.current);
+    return {
+      ...DEFAULT_SETUP,
+      orientation: framing,
+      required: [[11, 12], [23, 24], [joint, joint], [end, end]],
+      // Head to hips fills less of the frame than a whole standing body.
+      minExtent: limbName === "arm" ? 0.15 : DEFAULT_SETUP.minExtent,
+    };
+  };
+  /** Sitting for an arm exercise, legs under a table or out of shot are not a reason to step back. */
+  const forSetup = (lm: NormalizedLandmark[] | null) =>
+    movement && limbName === "arm" ? (lm?.map((p, i) => (i >= 25 ? { ...p, visibility: 0 } : p)) ?? null) : lm;
+  const hintText = (id: HintId, side: "left" | "right"): string =>
+    movement && id === "not-visible" ? `Get the whole ${side} ${limbName} in view` : HINT_COPY[id];
   /** Smoothed centre of the line-up guide along the body, so it doesn't jitter. */
   const guideAlongRef = useRef<number | null>(null);
   const guideAxisRef = useRef<FramingGuide["axis"] | undefined>(undefined);
@@ -492,6 +554,9 @@ export function HoldCoach({
     inPosition: false,
     paused: false,
     restSec: null,
+    restOf: REST_SEC,
+    people: 0,
+    lost: false,
     elapsedSec: 0,
     reps: 0,
     partials: 0,
@@ -587,6 +652,24 @@ export function HoldCoach({
       t.applyConstraints(coachVideoConstraints()).catch((err) => console.warn("[coach] re-shaping camera failed", err));
     };
     portraitQuery?.addEventListener?.("change", onRotate);
+    // Room for the patient, a helper and someone passing behind.
+    const numPoses = assisted ? 3 : 1;
+
+    /** Out of everyone in the picture, the one person being coached. Null if they can't be found. */
+    function follow(poses: NormalizedLandmark[][]): NormalizedLandmark[] | null {
+      if (!assisted) return poses[0] ?? null;
+      const video = videoRef.current;
+      const aspect = video && video.videoWidth ? video.videoWidth / video.videoHeight : 1;
+      const now = performance.now();
+      const r = lockRef.current.update(poses, aspect, now, statusRef.current === "lineup");
+      peopleRef.current = poses;
+      othersRef.current = r.others;
+      lostRef.current = r.lost;
+      if (!r.patient || limbOf(movement!) !== "arm") return r.patient;
+      const torso = baselineRef.current.torsoLength ?? torsoOf(r.patient, aspect)?.length ?? 0;
+      return ownArmRef.current.check(r.patient, legRef.current, aspect, torso, now);
+    }
+
     let visionRef: { PoseLandmarker: PoseLandmarkerClass } | null = null;
 
     /**
@@ -608,6 +691,7 @@ export function HoldCoach({
           visionRef.PoseLandmarker,
           engine.delegate,
           engine.mode,
+          numPoses,
         );
         if (cancelled) {
           landmarker.close();
@@ -678,7 +762,7 @@ export function HoldCoach({
         .detect(frame)
         .then((lm) => {
           errorRunRef.current = 0;
-          lastLandmarksRef.current = lm;
+          lastLandmarksRef.current = follow(lm ? [lm] : []);
           detectSeqRef.current += 1;
           if (lm) {
             hitsRef.current += 1;
@@ -774,7 +858,10 @@ export function HoldCoach({
         // iPhone 16 showed the GPU path taking ~15 s to produce its first frame, while the
         // CPU path started in ~140 ms and ran at ~16 ms a frame, with no allocator trap. If
         // it fails to load, the coach falls back to MoveNet below.
-        const iosAuto = webkit && isIOS() && !want;
+        // MoveNet only ever sees one person, so where a helper is in the picture MediaPipe is
+        // tried first on every WebKit browser. MoveNet is still the fallback, and the patient
+        // lock still turns it away if it settles on the helper.
+        const iosAuto = webkit && (isIOS() || assisted) && !want;
         // Other WebKit (desktop Safari) goes straight to MoveNet: MediaPipe's WebAssembly
         // build has been seen trapping in the allocator there, and skipping it also saves
         // loading ~11 MB of wasm. ?engine=movenet|mediapipe overrides this to try a device
@@ -799,6 +886,7 @@ export function HoldCoach({
               PoseLandmarker,
               engine.delegate,
               engine.mode,
+              numPoses,
             );
             if (cancelled) {
               landmarker.close();
@@ -921,7 +1009,7 @@ export function HoldCoach({
             lastTsRef.current = ts;
             const t0 = performance.now();
             const result = modeRef.current === "IMAGE" ? landmarker.detect(fc) : landmarker.detectForVideo(fc, ts);
-            landmarks = result.landmarks[0] ?? null;
+            landmarks = follow(result.landmarks);
             lastLandmarksRef.current = landmarks;
             errorRunRef.current = 0;
             if (delegateRef.current === "GPU" && framesRef.current > GPU_WARMUP_FRAMES) {
@@ -938,7 +1026,7 @@ export function HoldCoach({
                 }
               }
             }
-            if (landmarks) {
+            if (result.landmarks.length > 0) {
               hitsRef.current += 1;
               lastSeenRef.current = now;
               if (telemetryRef.current.firstHitFrame < 0) telemetryRef.current.firstHitFrame = framesRef.current;
@@ -969,6 +1057,8 @@ export function HoldCoach({
 
       // ---- line up ---------------------------------------------------------
       if (phase === "lineup") {
+        const setupSpec = setupSpecNow();
+        const guidePosture = posture === "lying" && framing !== "any" ? "lying" : "standing";
         sampleLuminance(video, now);
         // Ready → still for a moment → 3, 2, 1 → go. Any slip resets it.
         let assessment: ReturnType<typeof assessSetup>;
@@ -980,7 +1070,7 @@ export function HoldCoach({
         } else {
           // Judged on what is on screen: a foot cut off by the full-screen crop is out of frame.
           const view = viewRef.current;
-          assessment = assessSetup(toView(landmarks, view), { luma: lumaRef.current.value }, viewAspect(aspect, view), setupSpec);
+          assessment = assessSetup(toView(forSetup(landmarks), view), { luma: lumaRef.current.value }, viewAspect(aspect, view), setupSpec);
           step = stepGate(gateRef.current, assessment, now);
           gateRef.current = step.state;
           gateSeqRef.current = detectSeqRef.current;
@@ -989,6 +1079,10 @@ export function HoldCoach({
         if ((step.go || forceStartRef.current) && !readyGateRef.current) {
           if (voiceOnRef.current) VOICE.inPositionToStart();
           setStatus("calibrating");
+        } else if (voiceOnRef.current && !readyGateRef.current && othersRef.current.length > 0 && !spokenPeopleRef.current) {
+          spokenPeopleRef.current = true;
+          spokenLineupRef.current = { text: "", at: now + 3500, count: null };
+          VOICE.lineUp("I can see more than one person. I'm following the one in green. If that's wrong, tap the person exercising.");
         } else if (voiceOnRef.current && !readyGateRef.current) {
           const last = spokenLineupRef.current;
           if (step.count !== null) {
@@ -998,7 +1092,7 @@ export function HoldCoach({
             }
           } else if (step.hint !== "ready") {
             // A new instruction at once (after 2.5s), the same one every 6s.
-            const text = HINT_COPY[step.hint];
+            const text = hintText(step.hint, legRef.current);
             if (last.text !== text ? now - last.at > 2500 : now - last.at > 6000) {
               spokenLineupRef.current = { text, at: now, count: null };
               VOICE.lineUp(text);
@@ -1006,12 +1100,12 @@ export function HoldCoach({
           }
         }
         // The line-up guide (ticket 70): drawn from the numbers the checks use.
-        const raw = framingGuide(assessment, setupSpec, posture, undefined, guideAxisRef.current);
+        const raw = framingGuide(assessment, setupSpec, guidePosture, undefined, guideAxisRef.current);
         const target = raw.body ? (raw.body[0] + raw.body[1]) / 2 : 0.5;
         const prevAlong = raw.axis === guideAxisRef.current ? guideAlongRef.current : null;
         guideAxisRef.current = raw.axis;
         guideAlongRef.current = prevAlong === null ? target : prevAlong + (target - prevAlong) * 0.25;
-        const guide = framingGuide(assessment, setupSpec, posture, guideAlongRef.current, raw.axis);
+        const guide = framingGuide(assessment, setupSpec, guidePosture, guideAlongRef.current, raw.axis);
         drawFrame(canvas, video, landmarks, null, assessment.ready, guide);
         if (now - lastUiRef.current > UI_INTERVAL_MS) {
           lastUiRef.current = now;
@@ -1039,6 +1133,7 @@ export function HoldCoach({
             hint: step.hint,
             count: step.count,
             checks: assessment.checks,
+            people: landmarks ? 1 + othersRef.current.length : othersRef.current.length,
             lineupMs: now - lineupStartRef.current,
           }));
         }
@@ -1053,7 +1148,7 @@ export function HoldCoach({
           return;
         }
         gateSeqRef.current = detectSeqRef.current;
-        const torso = torsoLengthOf(landmarks, aspect);
+        const torso = assisted ? (torsoOf(landmarks, aspect)?.length ?? null) : torsoLengthOf(landmarks, aspect);
         const leftHip = landmarks[LANDMARK.leftHip];
         const rightHip = landmarks[LANDMARK.rightHip];
         const leftAnkle = landmarks[LANDMARK.leftAnkle];
@@ -1061,6 +1156,20 @@ export function HoldCoach({
         if (torso) {
           const sums = calibSumsRef.current;
           sums.torso += torso;
+          if (movement) {
+            // Where the weak limb rests: every rep is judged against this.
+            const r = restSumsRef.current;
+            const value = measure(landmarks, movement, legRef.current, aspect, torso);
+            const lean = trunkLean(landmarks, legRef.current, aspect);
+            if (value !== null) {
+              r.value += value;
+              r.valueN += 1;
+            }
+            if (lean !== null) {
+              r.lean += lean;
+              r.leanN += 1;
+            }
+          }
           if (leftHip && visibilityOf(leftHip) >= 0.5) sums.hipY.left += leftHip.y;
           if (rightHip && visibilityOf(rightHip) >= 0.5) sums.hipY.right += rightHip.y;
           if (leftAnkle && visibilityOf(leftAnkle) >= 0.5) sums.ankleY.left += leftAnkle.y;
@@ -1073,6 +1182,9 @@ export function HoldCoach({
               ankleY: { left: sums.ankleY.left / n || null, right: sums.ankleY.right / n || null },
               torsoLength: sums.torso / n,
             };
+            const r = restSumsRef.current;
+            restingPlaceRef.current.set(r.valueN ? r.value / r.valueN : null, now);
+            restingLeanRef.current = r.leanN ? r.lean / r.leanN : null;
             startedAtRef.current = Date.now();
             // Start from how this exercise has gone before for them.
             const past = allRecords().filter((r) => r.exerciseSlug === config.slug && !r.demo && !r.selfReported);
@@ -1093,7 +1205,22 @@ export function HoldCoach({
 
       // A frame the model cannot read is not the same as a frame where the
       // user has let go; resolveInPosition carries the last state briefly.
-      const rawReading = landmarks
+      if (movement) {
+        const v = landmarks && b.torsoLength ? measure(landmarks, movement, legRef.current, aspect, b.torsoLength) : null;
+        if (v === null || now < restUntilRef.current) restingPlaceRef.current.hold(now);
+        else restingPlaceRef.current.update(v, now);
+      }
+      const rawReading = landmarks && movement
+        ? evaluateAssisted(
+            landmarks,
+            aspect,
+            movement,
+            legRef.current,
+            { value: restingPlaceRef.current.current, lean: restingLeanRef.current },
+            b.torsoLength,
+            repTrackerRef.current.phase !== "ready",
+          )
+        : landmarks
         ? evaluateSignal(landmarks, aspect, config.signal, b.ankleY, b.torsoLength, b.hipY)
         : null;
       // For holds, being just outside the target mid-hold is not letting go.
@@ -1105,25 +1232,35 @@ export function HoldCoach({
       const resolved = resolveInPosition(readabilityRef.current, reading, now);
       readabilityRef.current = resolved.tracker;
       // During the rest between sets nothing starts counting, whatever the body is doing.
-      const resting = !isReps && now < restUntilRef.current;
+      const resting = now < restUntilRef.current;
       if (restOnRef.current && !resting) {
         restOnRef.current = false;
         restUntilRef.current = 0;
-        if (voiceOnRef.current) VOICE.restOver(repsRef.current - legBaseRef.current + 1);
+        if (voiceOnRef.current) {
+          if (isReps) VOICE.carryOn(repsRef.current - legBaseRef.current + 1);
+          else VOICE.restOver(repsRef.current - legBaseRef.current + 1);
+        }
       }
       const inPosition = resting ? false : resolved.inPosition;
       if (reading && inPosition) {
-        attemptRef.current.sum += reading.quality;
-        attemptRef.current.n += 1;
+        if (assisted) {
+          // Scored on how far the limb got, not averaged with the way there and back.
+          attemptRef.current = { sum: Math.max(attemptRef.current.sum, reading.quality), n: 1 };
+        } else {
+          attemptRef.current.sum += reading.quality;
+          attemptRef.current.n += 1;
+        }
       }
       if (reading) lastSideRef.current = reading.side;
       else if (!inPosition) lastSideRef.current = null;
 
       let result: { cue: HoldCue | RepCue; repBanked: boolean; elapsedMs: number; partial: boolean; bankedMs: number };
       if (isReps) {
+        // Losing sight of an assisted limb part-way must not finish the rep for it.
+        if (assisted && resolved.unreadable && !resolved.inPosition) repTrackerRef.current = initialRepTrackerState;
         const r = trackReps(repTrackerRef.current, inPosition, now, repConfig);
         repTrackerRef.current = r.tracker;
-        result = { cue: r.cue, repBanked: r.repBanked, elapsedMs: r.inZoneMs, partial: false, bankedMs: 0 };
+        result = { cue: r.cue, repBanked: r.repBanked && !allDoneRef.current, elapsedMs: r.inZoneMs, partial: false, bankedMs: 0 };
       } else {
         const h = trackHold(holdTrackerRef.current, inPosition, now, holdConfig);
         holdTrackerRef.current = h.tracker;
@@ -1136,7 +1273,7 @@ export function HoldCoach({
         if (result.cue !== previousCue) {
           if (isReps) {
             if (result.cue === "holding") tone(660, 110);
-            else if (result.cue === "tooFast") VOICE.notDeepEnough();
+            else if (result.cue === "tooFast" && !assisted) VOICE.notDeepEnough();
           } else if (result.cue === "holding" && previousCue !== "nearly") {
             if (holdSpokenRef.current) tone(660, 110);
             else VOICE.enteredPosition();
@@ -1159,11 +1296,24 @@ export function HoldCoach({
         if (resolved.unreadable && !resolved.inPosition) {
           if (!spokenUnreadableRef.current) {
             spokenUnreadableRef.current = true;
-            VOICE.unreadable();
+            if (assisted) {
+              // A helper leans across often. Say it now and then, and never during a rest.
+              if (resting || now - lostSaidAtRef.current < 12_000) spokenUnreadableRef.current = false;
+              else {
+                lostSaidAtRef.current = now;
+                VOICE.lineUp(`I've lost sight of the ${legRef.current} ${limbName}. Check it's in view, or tap the person exercising.`);
+              }
+            } else VOICE.unreadable();
           }
         } else {
           spokenUnreadableRef.current = false;
         }
+      }
+
+      const warn = resting ? undefined : reading?.warn;
+      if (warn && now - warnedAtRef.current > 8_000) {
+        warnedAtRef.current = now;
+        if (voiceOnRef.current) sayCorrection(warn);
       }
 
       // ---- form corrections, and how much support this person needs ---------
@@ -1203,14 +1353,41 @@ export function HoldCoach({
         setsRef.current = [...setsRef.current, detail];
         setSets(setsRef.current);
         attemptRef.current = { sum: 0, n: 0 };
-        const remaining = Math.max(0, config.targetReps - (repsRef.current - legBaseRef.current));
-        if (voiceOnRef.current) {
+        const inSet = repsRef.current - legBaseRef.current;
+        const remaining = Math.max(0, config.targetReps - inSet);
+        const then = isReps
+          ? afterRep(inSet, setIdxRef.current, { reps: config.targetReps, sets: totalSets, restEvery: config.restEvery })
+          : null;
+        const nextSet = then === "nextSet";
+        const breather = then === "rest";
+        if (then === "done") allDoneRef.current = true;
+        if (nextSet || breather) {
+          const sec = nextSet ? SET_REST_SEC : SHORT_REST_SEC;
+          restOfRef.current = sec;
+          restUntilRef.current = performance.now() + sec * 1000;
+          restOnRef.current = true;
+          repTrackerRef.current = initialRepTrackerState;
+          if (voiceOnRef.current) VOICE.restNow(nextSet ? `That's set ${setIdxRef.current + 1} done.` : `${inSet}.`, sec);
+        } else if (voiceOnRef.current) {
           if (isReps) VOICE.repCounted(repsRef.current - legBaseRef.current, remaining);
           else if (result.partial)
             VOICE.partialSet(Math.round(result.bankedMs / 1000), targetSec, remaining);
           else VOICE.repBanked(repsRef.current - legBaseRef.current, remaining);
         }
         spokenCountRef.current = null;
+        if (nextSet) {
+          // Straight on to the next set: same side, same resting position, after a longer rest.
+          setIdxRef.current += 1;
+          setSetIdx(setIdxRef.current);
+          legBaseRef.current = repsRef.current;
+          setLegBase(repsRef.current);
+          setBanner({
+            partial: false,
+            title: `Set ${setIdxRef.current} complete`,
+            detail: `${config.targetReps} reps. Rest for ${SET_REST_SEC} seconds before set ${setIdxRef.current + 1} of ${totalSets}.`,
+          });
+          window.setTimeout(() => setBanner(null), 3400);
+        }
         if (!isReps) {
           const n = setsRef.current.length;
           const heldSec = Math.round(result.bankedMs / 1000);
@@ -1229,7 +1406,7 @@ export function HoldCoach({
           }
           window.setTimeout(() => setBanner(null), remaining === 0 ? 2600 : 3400);
         }
-        if (remaining === 0) {
+        if (remaining === 0 && !nextSet) {
           // Give the final cue a moment on screen before the summary, or before the other leg.
           window.setTimeout(() => {
             if (cancelled || statusRef.current !== "tracking") return;
@@ -1275,24 +1452,41 @@ export function HoldCoach({
             });
         const unreadable = resolved.unreadable && !inPosition && !resting;
         const message = resting
-          ? `Rest. Shake it out. Set ${repsRef.current - legBaseRef.current + 1} starts when you're ready.`
+          ? assisted
+            ? `Rest. Let the ${limbName} settle, well supported. Next is rep ${repsRef.current - legBaseRef.current + 1}.`
+            : `Rest. Shake it out. Set ${repsRef.current - legBaseRef.current + 1} starts when you're ready.`
           : unreadable
-            ? "Looking for you. Make sure your whole body is in frame."
+            ? assisted
+              ? lostRef.current
+                ? "I've lost you. Tap the person exercising."
+                : `Can't see the ${legRef.current} ${limbName}. Is the helper in the way?`
+              : "Looking for you. Make sure your whole body is in frame."
+            : warn
+              ? warn
+            : assisted && !inPosition && result.cue === "ready"
+              ? (reading?.hint ?? "Ready when you are. Slow and gentle.")
+            : assisted && result.cue === "holding"
+              ? "That counts. Now slowly back."
+            : assisted && result.cue === "tooFast"
+              ? "Slowly does it."
             : (scripted ?? (inPosition ? holdCue : (reading?.hint ?? "Get into position to begin.")));
         const paused = result.cue === "paused";
         const good = !resting && !paused && (result.cue === "banked" || result.cue === "counted" || (inPosition && !scripted));
-        const bad = result.cue === "released-early" || result.cue === "tooFast" || unreadable;
+        const bad = result.cue === "released-early" || (result.cue === "tooFast" && !assisted) || unreadable || !!warn;
         setUi((u) => ({
           ...u,
           cue: result.cue,
           inPosition,
           paused,
+          restOf: restOfRef.current,
+          people: landmarks ? 1 + othersRef.current.length : othersRef.current.length,
+          lost: lostRef.current,
           restSec: resting ? Math.max(1, Math.ceil((restUntilRef.current - now) / 1000)) : null,
           elapsedSec: Math.floor(result.elapsedMs / 1000),
           reps: repsRef.current - legBaseRef.current,
           partials: partialsRef.current,
           message,
-          tone: good ? "good" : bad ? "bad" : paused ? "warn" : inPosition ? "good" : "warn",
+          tone: bad ? "bad" : good ? "good" : paused ? "warn" : inPosition ? "good" : "warn",
         }));
       }
     }
@@ -1337,13 +1531,15 @@ export function HoldCoach({
         return;
       }
       if (guide) drawGuide(ctx, canvas, guide);
+      // Anyone else is drawn faintly, so it is plain who is being followed.
+      for (const other of othersRef.current) renderBystander(ctx, canvas, other);
       if (!landmarks || landmarks.length === 0) {
         smootherRef.current.reset();
         return;
       }
       // Smooth what we draw only; scoring above still used the raw landmarks.
       const drawn = smootherRef.current.smooth(landmarks, performance.now());
-      renderSkeleton(ctx, canvas, drawn, side, good);
+      renderSkeleton(ctx, canvas, drawn, side, good, movement ? limbIndices(movement, legRef.current) : undefined);
     }
 
     // The same object for the whole run; the cleanup reports what it holds by then.
@@ -1397,21 +1593,22 @@ export function HoldCoach({
       exerciseSlug: config.slug,
       exerciseName: config.name,
       reps: repsRef.current,
-      sets: isReps ? 1 : repsRef.current,
+      sets: isReps ? (assisted ? Math.max(1, Math.ceil(repsRef.current / config.targetReps)) : 1) : repsRef.current,
       durationMs,
       avgScore: scored.length
         ? Math.round(scored.reduce((s, d) => s + (d.form ?? 0), 0) / scored.length)
         : null,
       partialReps: partialsRef.current || undefined,
-      target: config.targetReps,
-      setDetails: details,
+      target: config.targetReps * totalSets,
+      // A hundred separate reps is not a useful record, so keep one line per set.
+      setDetails: assisted ? bySet(details, config.targetReps) : details,
       bestHoldMs: bestHoldMs || undefined,
     });
     if (repsRef.current > 0) markCompletedToday();
     const result: CoachResult = { reps: repsRef.current, partials: partialsRef.current, sets: details, durationMs };
     if (onFinish) onFinish(result);
     else router.push(exitHref);
-  }, [config.slug, config.name, config.targetReps, isReps, onFinish, router, exitHref]);
+  }, [config.slug, config.name, config.targetReps, isReps, assisted, totalSets, onFinish, router, exitHref]);
 
   const exit = () => {
     stopSpeaking();
@@ -1419,12 +1616,36 @@ export function HoldCoach({
     else router.push(exitHref);
   };
 
+  /** Tap a person to follow them instead. Taps on buttons and cards are left alone. */
+  const tapPerson = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!assisted || (statusRef.current !== "lineup" && statusRef.current !== "tracking")) return;
+    if ((e.target as HTMLElement).closest("button, a, [data-panel]")) return;
+    const video = videoRef.current;
+    const box = canvasRef.current?.getBoundingClientRect();
+    if (!video || !box) return;
+    const size = { width: video.videoWidth, height: video.videoHeight };
+    const at = tapToFrame({ x: e.clientX - box.left, y: e.clientY - box.top }, box, size, fitRef.current);
+    if (!at) return;
+    if (lockRef.current.choose(peopleRef.current, at.x, at.y, size.width / size.height, performance.now())) {
+      ownArmRef.current.reset();
+      smootherRef.current.reset();
+      repTrackerRef.current = initialRepTrackerState;
+      readabilityRef.current = initialReadability;
+      lostRef.current = false;
+      if (voiceOnRef.current) VOICE.lineUp("Got it. Following you.");
+    }
+  };
+
   const unit = isReps ? "Rep" : "Set";
+  const formWord = assisted ? "range" : "form";
+  const totalTarget = config.targetReps * totalSets;
+  const totalDone = assisted ? sets.length : ui.reps;
+  const summary = assisted ? bySet(sets, config.targetReps) : sets;
   const current = Math.min(ui.reps + 1, config.targetReps);
   const lastSet = sets[sets.length - 1];
   const lastSetLine = lastSet
     ? isReps
-      ? `Rep ${sets.length}: form ${lastSet.form ?? "–"}`
+      ? `Rep ${sets.length - legBase || sets.length}: ${formWord} ${lastSet.form ?? "–"}`
       : `Set ${sets.length}: held ${Math.round(lastSet.heldMs / 1000)}s, form ${lastSet.form ?? "–"}`
     : isReps
       ? `${config.targetReps} reps`
@@ -1438,20 +1659,23 @@ export function HoldCoach({
     ui.tone === "good" ? "text-success" : ui.tone === "bad" ? "text-coral" : ui.tone === "warn" ? "text-amber" : "text-ink";
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-night text-white">
+    <div className="fixed inset-0 z-50 overflow-hidden bg-night text-white" onClick={tapPerson}>
       <video
         ref={videoRef}
         muted
         playsInline
         className={`absolute inset-0 h-full w-full -scale-x-100 ${fit === "cover" ? "object-cover" : "object-contain"}`}
       />
-      {showGuide && <SetupGuide posture={posture} onDone={finishGuide} />}
+      {showGuide && <SetupGuide posture={posture} captions={config.guide?.map((c) => fillSide(c, sideKnown ? leg : null))} onDone={finishGuide} />}
       {cardOpen && !showGuide && (status === "lineup" || status === "tracking") && (
         <GetReadyCard
           title={legIdx === 1 ? "Switch legs" : "Get ready"}
           steps={ready.steps}
           leg={leg}
           chooseLeg={ready.sides && legIdx === 0}
+          sided={ready.sides}
+          assisted={assisted}
+          sideKnown={sideKnown}
           onLeg={chooseLeg}
           cta={legIdx === 1 ? "I'm ready, start" : "I'm ready"}
           onReady={imReady}
@@ -1477,7 +1701,7 @@ export function HoldCoach({
             {status === "lineup" || status === "calibrating"
               ? "Line up"
               : status === "tracking"
-                ? `${ready.sides ? `${leg === "left" ? "Left" : "Right"} leg · ` : ""}${unit} ${current} of ${config.targetReps}`
+                ? `${assisted && totalSets > 1 ? `Set ${setIdx + 1}/${totalSets} · ` : ""}${ready.sides ? `${leg === "left" ? "Left" : "Right"} leg · ` : ""}${unit} ${current} of ${config.targetReps}`
                 : sessionLabel ?? "Coach"}
           </Pill>
           <button
@@ -1539,8 +1763,13 @@ export function HoldCoach({
                   ? "Perfect, starting in…"
                   : gotYou
                     ? "✓ I can see you"
-                    : HINT_COPY[ui.hint]}
+                    : hintText(ui.hint, leg)}
             </div>
+            {assisted && ui.people > 1 && !cardOpen && (
+              <p className="mx-auto mt-2 max-w-xs rounded-2xl bg-night/70 px-3 py-2 text-center font-sans text-xs font-bold text-white backdrop-blur">
+                Following the person in green. Wrong one? Tap the person exercising.
+              </p>
+            )}
             {status === "lineup" && ui.count === null && (
               <button
                 type="button"
@@ -1596,7 +1825,7 @@ export function HoldCoach({
               </div>
             )}
             <p className="mt-2.5 text-center font-sans text-xs text-white/85">
-              {status === "calibrating" ? "Starting your first hold…" : config.setupHint}
+              {status === "calibrating" ? (isReps ? "Finding your resting position…" : "Starting your first hold…") : config.setupHint}
             </p>
             {status === "lineup" && ui.lineupMs > LINEUP_ESCAPE_MS && (
               <div className="mt-2 flex justify-center gap-5">
@@ -1635,6 +1864,7 @@ export function HoldCoach({
                 total={config.targetReps}
                 done={sets.slice(legBase)}
                 unit={unit}
+                noun={assisted && totalSets > 1 ? `set ${setIdx + 1}` : undefined}
                 liveSec={isReps ? null : ui.elapsedSec}
                 targetSec={isReps ? null : targetSec}
                 paused={ui.paused}
@@ -1686,7 +1916,7 @@ export function HoldCoach({
                 {/* No filmed clip: show the animated demo in the same slot. */}
                 {!reference && getDemo(config.slug) && showRef && (
                   <button type="button" onClick={() => setShowRef(false)} aria-label="Hide the demonstration" className="w-28 text-left">
-                    <ExerciseDemo slug={config.slug} compact />
+                    <ExerciseDemo slug={config.slug} compact mirror={assisted && leg === "left"} />
                   </button>
                 )}
                 {!reference && getDemo(config.slug) && !showRef && (
@@ -1711,7 +1941,7 @@ export function HoldCoach({
               </div>
             </div>
             <div className="flex-1" />
-            <div className="rounded-[22px] bg-white/95 p-3.5 text-ink shadow-[0_8px_24px_rgba(0,0,0,.2)] short:ml-auto short:w-[22rem] short:p-3">
+            <div data-panel className="rounded-[22px] bg-white/95 p-3.5 text-ink shadow-[0_8px_24px_rgba(0,0,0,.2)] short:ml-auto short:w-[22rem] short:p-3">
               <p className={`font-sans text-sm font-extrabold ${ui.restSec !== null ? "text-mint-deep" : messageColor}`} aria-live="polite">
                 {ui.message}
               </p>
@@ -1720,7 +1950,7 @@ export function HoldCoach({
                   <div className="h-2 flex-1 overflow-hidden rounded-full bg-chip">
                     <div
                       className="h-full rounded-full bg-mint-deep transition-all duration-300"
-                      style={{ width: `${((REST_SEC - ui.restSec) / REST_SEC) * 100}%` }}
+                      style={{ width: `${((ui.restOf - ui.restSec) / ui.restOf) * 100}%` }}
                     />
                   </div>
                   <span className="font-display text-lg font-extrabold">{ui.restSec}s</span>
@@ -1750,7 +1980,7 @@ export function HoldCoach({
                 onClick={() => setStatus("done")}
                 className="mt-3 w-full rounded-full bg-chip py-2.5 font-sans text-xs font-bold text-ink/70 short:mt-2 short:py-2"
               >
-                {ui.reps > 0 ? "Finish" : "Stop"}
+                {totalDone > 0 ? "Finish" : "Stop"}
               </button>
             </div>
           </>
@@ -1772,22 +2002,22 @@ export function HoldCoach({
           <div className="flex flex-1 flex-col justify-end">
             <div className="rounded-[26px] bg-white p-5 text-ink">
               <p className="font-display text-2xl font-extrabold">
-                {ui.reps >= config.targetReps ? "Nice work." : ui.reps > 0 ? "Here's what you did." : "Nothing counted yet."}
+                {totalDone >= totalTarget ? "Nice work." : totalDone > 0 ? "Here's what you did." : "Nothing counted yet."}
               </p>
               <p className="mt-1 font-sans text-sm text-ink/60">
-                {ui.reps} of {config.targetReps} {isReps ? "reps" : "sets"}
+                {totalDone} of {totalTarget} {isReps ? "reps" : "sets"}
                 {ui.partials ? `, ${ui.partials} partial` : ""}.
               </p>
-              {sets.length > 0 && (
+              {summary.length > 0 && (
                 <ul className="mt-3 max-h-48 space-y-1.5 overflow-auto">
-                  {sets.map((s, i) => (
+                  {summary.map((s, i) => (
                     <li key={i} className="flex items-center justify-between rounded-xl bg-chip px-3 py-2 font-sans text-xs">
                       <span className="font-bold">
-                        {unit} {i + 1}
+                        {assisted ? "Set" : unit} {i + 1}
                         {s.partial ? " · partial" : ""}
                       </span>
                       <span className="text-ink/60">
-                        {!isReps && `held ${Math.round(s.heldMs / 1000)}s · `}form {s.form ?? "–"}
+                        {!isReps && `held ${Math.round(s.heldMs / 1000)}s · `}{formWord} {s.form ?? "–"}
                       </span>
                     </li>
                   ))}
@@ -1796,7 +2026,7 @@ export function HoldCoach({
               <button type="button" onClick={save} className={`${btnPrimary} mt-4`}>
                 {onFinish ? "Save and continue" : "Save"}
               </button>
-              {ui.reps < config.targetReps && (
+              {totalDone < totalTarget && (
                 <button
                   type="button"
                   onClick={() => setStatus("tracking")}
@@ -1813,12 +2043,45 @@ export function HoldCoach({
   );
 }
 
+/** One line per set, from one entry per rep: the mean of its reps, partial if it was cut short. */
+function bySet(reps: SetDetail[], perSet: number): SetDetail[] {
+  const out: SetDetail[] = [];
+  for (let i = 0; i < reps.length; i += perSet) {
+    const part = reps.slice(i, i + perSet);
+    const scored = part.filter((r) => r.form !== null);
+    out.push({
+      heldMs: 0,
+      form: scored.length ? Math.round(scored.reduce((t, r) => t + (r.form ?? 0), 0) / scored.length) : null,
+      partial: part.length < perSet || undefined,
+    });
+  }
+  return out;
+}
+
+/** Someone in the picture who is not being coached: a faint outline, no joints. */
+function renderBystander(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, lm: NormalizedLandmark[]) {
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 2 * Math.max(1, canvas.width / 640);
+  ctx.setLineDash([8, 8]);
+  for (const [a, b] of [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16]]) {
+    if (!lm[a] || !lm[b] || visibilityOf(lm[a]) < 0.5 || visibilityOf(lm[b]) < 0.5) continue;
+    ctx.beginPath();
+    ctx.moveTo(lm[a].x * canvas.width, lm[a].y * canvas.height);
+    ctx.lineTo(lm[b].x * canvas.width, lm[b].y * canvas.height);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function renderSkeleton(
   ctx: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
   landmarks: NormalizedLandmark[],
   side: "left" | "right" | null,
   good: boolean,
+  /** The joints being coached, where they are not the working leg. */
+  limb?: number[],
 ) {
   const w = canvas.width;
   const h = canvas.height;
@@ -1826,8 +2089,9 @@ function renderSkeleton(
   const line = "#34D3A0";
   const active = good ? "#34D3A0" : "#F2A93B";
 
-  const indices: number[] =
-    side === "left"
+  const indices: number[] = limb
+    ? limb
+    : side === "left"
       ? [LANDMARK.leftHip, LANDMARK.leftKnee, LANDMARK.leftAnkle]
       : side === "right"
         ? [LANDMARK.rightHip, LANDMARK.rightKnee, LANDMARK.rightAnkle]

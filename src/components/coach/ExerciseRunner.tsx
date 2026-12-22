@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import type { CatalogExercise } from "@/data/catalog";
+import { forSide, type CatalogExercise } from "@/data/catalog";
+import { usePrefs } from "@/lib/prefs";
 import { ManualCoach } from "@/components/coach/ManualCoach";
 import type { CoachResult } from "@/components/coach/HoldCoach";
 
@@ -14,7 +15,7 @@ const HoldCoach = dynamic(() => import("@/components/coach/HoldCoach").then((m) 
 
 /** One exercise, done with the camera coach or without it. */
 export function ExerciseRunner({
-  exercise,
+  exercise: raw,
   camera,
   onFinish,
   onExit,
@@ -28,6 +29,8 @@ export function ExerciseRunner({
   exitHref?: string;
   sessionLabel?: string;
 }) {
+  const { weakSide } = usePrefs();
+  const exercise = useMemo(() => forSide(raw, weakSide), [raw, weakSide]);
   // The coach can hand over to the timer when the camera can't be used
   // (permission denied, no one detected), without losing the exercise.
   const [useCamera, setUseCamera] = useState(camera);

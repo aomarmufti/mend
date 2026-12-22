@@ -19,6 +19,21 @@ export const RED_FLAGS: string[] = [
   "You have constant pain that wakes you at night and keeps getting worse, or you have lost weight without trying.",
 ];
 
+/**
+ * The same check for someone recovering from a stroke. The list above is about
+ * sore joints; "new weakness" there would stop everybody, and it says nothing
+ * about the signs of another stroke. Draft, as everything in this file is.
+ */
+export const STROKE_RED_FLAGS: string[] = [
+  "New or worse face drooping, arm or leg weakness, or trouble speaking or understanding. Call 999 now.",
+  "Chest pain, dizziness, fainting or unusual breathlessness.",
+  "The weak shoulder is painful or swollen, or looks out of place.",
+  "A calf is swollen, red, warm or painful.",
+  "A fall or an injury since you were last seen by a clinician.",
+  "Your physio or doctor has not agreed that you can do these exercises, or has told you to stop.",
+  "There is no one with you who can help. Every exercise here needs a helper.",
+];
+
 /** A pain score this high during a session means stop for today. */
 export const STOP_PAIN = 7;
 

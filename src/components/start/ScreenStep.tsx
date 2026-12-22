@@ -5,12 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SetupHeader } from "@/components/flow/SetupHeader";
 import { Card, btnPrimary, btnSecondary } from "@/components/ui/kit";
-import { RED_FLAGS } from "@/lib/safety";
+import { getCondition } from "@/data/conditions";
+import { RED_FLAGS, STROKE_RED_FLAGS } from "@/lib/safety";
 
 /** Setup, before the pain step: stops anyone who needs a clinician before exercise. */
 export function ScreenStep({ conditionSlug, areaSlug, adding }: { conditionSlug: string; areaSlug: string; adding: boolean }) {
   const router = useRouter();
   const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const stroke = getCondition(conditionSlug)?.programme === "stroke";
+  const flags = stroke ? STROKE_RED_FLAGS : RED_FLAGS;
   const flagged = ticked.size > 0;
   const q = `?c=${conditionSlug}${adding ? "&add=1" : ""}`;
 
@@ -31,7 +34,7 @@ export function ScreenStep({ conditionSlug, areaSlug, adding }: { conditionSlug:
         subtitle="Tick anything that applies to you right now."
       />
       <div className="mt-5 space-y-2.5">
-        {RED_FLAGS.map((text, i) => (
+        {flags.map((text, i) => (
           <button key={text} type="button" onClick={() => toggle(i)} aria-pressed={ticked.has(i)} className="block w-full text-left">
             <Card className={ticked.has(i) ? "ring-2 ring-[#E0905A]" : ""}>
               <span className="flex gap-3 font-sans text-sm">
@@ -51,10 +54,15 @@ export function ScreenStep({ conditionSlug, areaSlug, adding }: { conditionSlug:
 
       {flagged && (
         <Card className="mt-4 bg-white">
-          <p className="font-sans text-sm font-extrabold">Please get medical advice before you exercise</p>
+          <p className="font-sans text-sm font-extrabold">
+            {stroke && ticked.has(0) ? "Call 999 now" : "Please get medical advice before you exercise"}
+          </p>
           <p className="mt-1 font-sans text-xs leading-relaxed text-ink/70">
-            What you ticked can need checking by a clinician first. Call NHS 111, or 999 if it is an emergency. You can
-            come back to Reknit once you have been seen.
+            {stroke && ticked.has(0)
+              ? "New or worse signs like these can mean another stroke. Don't wait to see if they pass."
+              : stroke
+                ? "Speak to your physio or doctor first, or call NHS 111. Call 999 for chest pain, fainting or trouble breathing. Come back to Reknit once they are happy for you to start, with someone there to help."
+                : "What you ticked can need checking by a clinician first. Call NHS 111, or 999 if it is an emergency. You can come back to Reknit once you have been seen."}
           </p>
         </Card>
       )}

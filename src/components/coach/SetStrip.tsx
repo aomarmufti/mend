@@ -12,6 +12,7 @@ export function SetStrip({
   total,
   done,
   unit,
+  noun,
   liveSec,
   targetSec,
   paused,
@@ -21,6 +22,8 @@ export function SetStrip({
   total: number;
   done: SetDetail[];
   unit: "Set" | "Rep";
+  /** Which set these reps belong to, when there is more than one: "set 1". */
+  noun?: string;
   /** Seconds held so far in the current set. Null for rep exercises. */
   liveSec: number | null;
   targetSec: number | null;
@@ -40,7 +43,7 @@ export function SetStrip({
     <div className="rounded-2xl bg-night/70 px-3 py-2.5 backdrop-blur" aria-label={`${unit} ${current} of ${total}`}>
       <div className="flex items-baseline justify-between font-sans">
         <span className="text-sm font-extrabold text-white">
-          {allDone ? `All ${total} ${unit.toLowerCase()}s done` : `${unit} ${current} of ${total}`}
+          {allDone ? `All ${total} ${unit.toLowerCase()}s done` : `${unit} ${current} of ${total}${noun ? `, ${noun}` : ""}`}
         </span>
         <span className="text-[11px] font-bold text-white/65">
           {allDone ? "Well done" : toGo === 0 ? "Last one" : `${toGo} to go after this`}

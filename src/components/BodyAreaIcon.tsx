@@ -10,7 +10,7 @@ type Props = {
 };
 
 /**
- * The six body-area icons, drawn as one set on a 64-unit grid: a solid
+ * The body-area icons, drawn as one set on a 64-unit grid: a solid
  * silhouette of the region in the brand's mint-to-sky gradient with a soft
  * sheen, and the joint that hurts marked with a warm coral point and glow, the
  * way a physio marks a body chart. Filled shapes rather than outlines, so they
@@ -40,6 +40,11 @@ const GLYPHS: Record<string, { d: string; joint: [number, number] }> = {
   back: {
     d: "M10 8C16 5 24 4 32 4C40 4 48 5 54 8C56 18 52 28 49 36C47 44 48 52 50 60H14C16 52 17 44 15 36C12 28 8 18 10 8Z",
     joint: [32, 46],
+  },
+  // A whole figure with one arm marked: the weakness, rather than a joint.
+  stroke: {
+    d: "M32 5A8 8 0 1 1 31.99 5Z M22 24H42C47 24 50 27 51 32L54 46C54.8 50 49 51.5 47.8 47.5L44 35V60H34V46H30V60H20V35L16.2 47.5C15 51.5 9.2 50 10 46L13 32C14 27 17 24 22 24Z",
+    joint: [15, 38],
   },
 };
 

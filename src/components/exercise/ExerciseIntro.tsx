@@ -3,11 +3,13 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Card, Pill, btnPrimary, eyebrow } from "@/components/ui/kit";
-import { MODE_LABEL, type CatalogExercise } from "@/data/catalog";
+import { MODE_LABEL, forSide, type CatalogExercise } from "@/data/catalog";
+import { WeakSidePicker } from "@/components/exercise/WeakSidePicker";
+import { usePrefs } from "@/lib/prefs";
 import { ReferenceLoop } from "@/components/coach/ReferenceLoop";
 import { ReferenceFigure } from "@/components/coach/ReferenceFigure";
 import { ExerciseDemo } from "@/components/coach/ExerciseDemo";
-import { getDemo } from "@/components/coach/exerciseDemos";
+import { hasDemo } from "@/components/coach/exerciseDemos";
 import { VideoEmbed } from "@/components/library/VideoEmbed";
 import { CalibrationNote } from "@/components/coach/CalibrationNote";
 import { resetDose } from "@/lib/useDose";
@@ -17,7 +19,7 @@ import { resetDose } from "@/lib/useDose";
  * own from Plan and the free preview, and as each step of a session.
  */
 export function ExerciseIntro({
-  exercise,
+  exercise: raw,
   back,
   header,
   locked = false,
@@ -36,6 +38,9 @@ export function ExerciseIntro({
   onManual: () => void;
   manualLabel?: string;
 }) {
+  const { weakSide } = usePrefs();
+  const exercise = forSide(raw, weakSide);
+  const { assisted } = exercise;
   const camera = exercise.mode === "camera";
 
   return (
@@ -57,8 +62,8 @@ export function ExerciseIntro({
           <ReferenceLoop clip={exercise.reference} className="aspect-[4/3] w-full rounded-[22px]" />
         ) : exercise.slug === "heel-slides" ? (
           <ReferenceFigure />
-        ) : getDemo(exercise.slug) ? (
-          <ExerciseDemo slug={exercise.slug} />
+        ) : hasDemo(exercise.slug) ? (
+          <ExerciseDemo slug={exercise.slug} mirror={!!assisted && weakSide === "left"} />
         ) : (
           <VideoEmbed exerciseName={exercise.name} />
         )}
@@ -76,6 +81,8 @@ export function ExerciseIntro({
       </div>
 
       {exercise.dose?.range && !locked && <DoseNote slug={exercise.slug} dose={exercise.dose} />}
+
+      {assisted && <WeakSidePicker className="mt-3" />}
 
       <Card className="mt-3 p-3.5">
         <p className="mb-1.5 font-sans text-xs font-extrabold">What you do</p>
@@ -97,6 +104,25 @@ export function ExerciseIntro({
           ))}
         </ul>
       </Card>
+
+      {assisted && (
+        <>
+          <Card className="mt-2.5 p-3.5">
+            <p className="mb-1 font-sans text-xs font-extrabold">With your helper</p>
+            <ul className="space-y-1 font-sans text-[13px] leading-relaxed text-ink/70">
+              {assisted.tips.map((t) => (
+                <li key={t}>• {t}</li>
+              ))}
+              {camera && (
+                <li>• Helpers can be in the picture. The coach follows one person and ignores everyone else&apos;s arms and legs.</li>
+              )}
+            </ul>
+          </Card>
+          <p className="mt-2.5 rounded-2xl bg-amber-soft px-3.5 py-3 font-sans text-[13px] leading-relaxed font-semibold text-ink/80">
+            {assisted.stop}
+          </p>
+        </>
+      )}
 
       {camera ? (
         <Card className="mt-2.5 p-3.5">

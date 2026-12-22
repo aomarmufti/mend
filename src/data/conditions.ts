@@ -2,14 +2,15 @@
  * Body areas → named conditions → the exercise programme for each.
  *
  * A condition's `programme` is the id of a sourced exercise programme, or null
- * where no programme has been transcribed from a clinical source yet. Only the
- * PFPS programme (NHS Lanarkshire) is sourced today; the rest carry a real
+ * where no programme has been transcribed from a clinical source yet. The
+ * PFPS programme (NHS Lanarkshire) and the stroke exercises (a physio's home
+ * exercise sheet, see strokeExercises.ts) are sourced; the rest carry a real
  * condition name and description so the flow is complete, but deliberately
  * prescribe nothing. Inventing sets, reps and progressions for a rehab
  * protocol is not something to do from memory.
  */
 
-export type ProgrammeId = "pfps";
+export type ProgrammeId = "pfps" | "stroke";
 
 export interface BodyArea {
   slug: string;
@@ -24,6 +25,10 @@ export interface Condition {
   alsoKnownAs?: string;
   summary: string;
   programme: ProgrammeId | null;
+  /** For stroke plans: which parts of the body the plan covers. */
+  parts?: ("arm" | "leg")[];
+  /** Names the plan where the area alone would not tell two plans apart. */
+  planLabel?: string;
 }
 
 export const bodyAreas: BodyArea[] = [
@@ -33,6 +38,7 @@ export const bodyAreas: BodyArea[] = [
   { slug: "shoulder", label: "Shoulder", blurb: "Overhead pain, stiffness, cuff injury." },
   { slug: "elbow", label: "Elbow & wrist", blurb: "Gripping pain, tendon overload, nerve symptoms." },
   { slug: "back", label: "Back", blurb: "Low back pain, disc-related pain, sciatica." },
+  { slug: "stroke", label: "Stroke recovery", blurb: "Weakness on one side: arm, leg or both, with a helper." },
 ];
 
 export const conditions: Condition[] = [
@@ -200,6 +206,36 @@ export const conditions: Condition[] = [
     summary:
       "Leg pain following a nerve path from the low back, sometimes with pins and needles or weakness.",
     programme: null,
+  },
+
+  // Stroke
+  {
+    slug: "stroke-arm-and-leg",
+    areaSlug: "stroke",
+    name: "Arm and leg weakness",
+    alsoKnownAs: "Hemiparesis, weakness down one side",
+    summary:
+      "The full set, done with a helper: arm exercises sitting in the morning, leg and core exercises in bed at night.",
+    programme: "stroke",
+    parts: ["arm", "leg"],
+  },
+  {
+    slug: "stroke-arm",
+    areaSlug: "stroke",
+    name: "Arm and hand weakness",
+    summary: "Four assisted exercises for a weak or numb arm, done sitting: elbow, reach, forearm and shoulder.",
+    programme: "stroke",
+    parts: ["arm"],
+    planLabel: "Stroke arm",
+  },
+  {
+    slug: "stroke-leg",
+    areaSlug: "stroke",
+    name: "Leg and core weakness",
+    summary: "Four assisted exercises for a weak leg, done lying on the bed: bridging, leg out and in, knee bend and hip lift.",
+    programme: "stroke",
+    parts: ["leg"],
+    planLabel: "Stroke leg",
   },
 ];
 

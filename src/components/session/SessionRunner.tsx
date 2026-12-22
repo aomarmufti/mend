@@ -14,12 +14,14 @@ import { useHydrated } from "@/lib/profile";
 import { logPain } from "@/lib/localSession";
 import { shouldStop } from "@/lib/safety";
 import { useActivePlan, type ActivePlan } from "@/lib/usePlan";
+import type { SessionSlot } from "@/data/strokeExercises";
 import { doneToday, streakDetail, trainedDays, useAllRecords, useCompletedDates } from "@/lib/progress";
 import { NextUp } from "@/components/today/NextUp";
 import { milestoneFor } from "@/lib/milestones";
 import { LogoMark } from "@/components/brand/Logo";
 
-export function SessionRunner() {
+/** `slot` runs only the morning or the night part of a plan that has both. */
+export function SessionRunner({ slot }: { slot?: SessionSlot }) {
   const hydrated = useHydrated();
   const active = useActivePlan();
   const records = useAllRecords();
@@ -31,7 +33,7 @@ export function SessionRunner() {
   }, [nothing, router]);
 
   if (!hydrated || !active || nothing) return <div className="min-h-screen" />;
-  return <Session active={active} doneSlugs={doneToday(records)} />;
+  return <Session active={active} slot={slot} doneSlugs={doneToday(records)} />;
 }
 
 interface Outcome {
@@ -39,13 +41,15 @@ interface Outcome {
   result: CoachResult | null;
 }
 
-function Session({ active, doneSlugs }: { active: ActivePlan; doneSlugs: Set<string> }) {
+function Session({ active, slot, doneSlugs }: { active: ActivePlan; slot?: SessionSlot; doneSlugs: Set<string> }) {
   const router = useRouter();
   // Fixed at the start: resume with what is left today, or the whole session
   // again when everything is already done.
   const [list] = useState(() => {
-    const left = active.usable.filter((e) => !doneSlugs.has(e.slug));
-    return left.length ? left : active.usable;
+    const inSlot = active.usable.filter((e) => !slot || e.assisted?.slot === slot);
+    const all = inSlot.length ? inSlot : active.usable;
+    const left = all.filter((e) => !doneSlugs.has(e.slug));
+    return left.length ? left : all;
   });
   const [index, setIndex] = useState(0);
   const [running, setRunning] = useState<null | "camera" | "manual">(null);
@@ -72,6 +76,10 @@ function Session({ active, doneSlugs }: { active: ActivePlan; doneSlugs: Set<str
     const doneCount = outcomes.filter((o) => o.result !== null && o.result.reps > 0).length;
     const didAny = doneCount > 0;
     const didAll = didAny && doneCount === outcomes.length;
+    // With a morning and a night session, finishing one is not the end of the day.
+    const later = active.shape.sessions.find(
+      (s) => s.slot !== list[0].assisted?.slot && s.exercises.some((e) => !doneSlugs.has(e.slug)),
+    );
     const { count: streak } = streakDetail(trainedDays(allRecords, allCompleted));
     return (
       <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col px-5 pt-[calc(2.5rem+env(safe-area-inset-top))] pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
@@ -81,7 +89,7 @@ function Session({ active, doneSlugs }: { active: ActivePlan; doneSlugs: Set<str
         </h1>
         <p className="mt-1 font-sans text-sm text-ink/60">
           {didAll
-            ? `${streak > 0 ? `${streak} day streak. ` : ""}That's today done. See you tomorrow.`
+            ? `${streak > 0 ? `${streak} day streak. ` : ""}${later ? `Still to do today: ${later.label.toLowerCase()}.` : "That's today done. See you tomorrow."}`
             : didAny
               ? `${streak > 0 ? `${streak} day streak. ` : ""}${doneCount} of ${outcomes.length} done. You can pick up the rest from Today whenever you like.`
               : "Nothing was logged this time. Come back when you're ready: even a short session counts."}
@@ -108,7 +116,7 @@ function Session({ active, doneSlugs }: { active: ActivePlan; doneSlugs: Set<str
                   </span>
                 </span>
                 {form !== null && (
-                  <span className="font-sans text-sm font-extrabold text-mint-deep">form {form}</span>
+                  <span className="font-sans text-sm font-extrabold text-mint-deep">{exercise.assisted ? "range" : "form"} {form}</span>
                 )}
               </Card>
             );
@@ -123,7 +131,7 @@ function Session({ active, doneSlugs }: { active: ActivePlan; doneSlugs: Set<str
           )}
         </div>
 
-        {didAny && (
+        {didAny && !later && (
           <div className="mt-4">
             <NextUp active={active} />
           </div>

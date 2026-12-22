@@ -38,7 +38,12 @@ export interface Pose {
   arm: Vec;
   /** 0-1: how far the hands are drawn to the clasp point (hugging a knee). */
   clasp?: number;
+  /** [upper arm angle, elbow bend] in degrees, for arm exercises. Replaces `arm`. */
+  armFk?: Vec;
 }
+
+/** Where a helper's hand goes. */
+export type SupportPoint = "forearm" | "hand" | "elbow" | "knee" | "shin";
 
 export interface Keyframe {
   /** Milliseconds from the start of the loop. */
@@ -66,12 +71,27 @@ export interface Demo {
   clasp?: "knee" | "thigh";
   /** Draw this segment emphasised on target frames. */
   highlight?: "nearThigh";
+  /** The limb being exercised. The leg unless said. */
+  work?: "arm";
+  /** What is in the hand, or under the heel. */
+  held?: "glass" | "cloth" | "ball";
+  /** Where the helper's hands support, and the way their arm comes in, degrees. */
+  support?: { at: SupportPoint; from: number }[];
+  /** Seen from above: the hips are drawn apart. */
+  above?: boolean;
+  /** Ankle height when the foot is planted, where that isn't the floor. */
+  ankleY?: number;
+  /** Lying on the back, the toes point up from the shin instead of lying flat. */
+  toesUp?: boolean;
   props: Prop[];
   keyframes: Keyframe[];
 }
 
 export interface Skeleton {
   hip: Vec;
+  /** Same as `hip` except from above, where each leg starts at its own side. */
+  nearHip: Vec;
+  farHip: Vec;
   shoulder: Vec;
   head: Vec;
   nearKnee: Vec;
@@ -136,6 +156,7 @@ export function blend(a: Pose, b: Pose, t: number): Pose {
     far: lerpVec(a.far, b.far, t),
     arm: lerpVec(a.arm, b.arm, t),
     clasp: lerp(a.clasp ?? 0, b.clasp ?? 0, t),
+    armFk: a.armFk && b.armFk ? lerpVec(a.armFk, b.armFk, t) : undefined,
   };
 }
 
@@ -159,13 +180,17 @@ function leg(
   hip: Vec,
   mode: LegMode,
   v: Vec,
+  ankleY: number,
+  toesUp: boolean,
 ): { knee: Vec; ankle: Vec; footAngle: number } {
   if (mode === "ik") {
     const { joint, end } = solveTwoBone(hip, v, THIGH, SHIN, 1);
     // A planted foot lies flat on the floor whatever the shin is doing. A foot
     // whose ankle is raised (the back heel in a lunge) tips toe-down in
     // proportion, so the toes stay on the ground.
-    const footAngle = Math.min(60, Math.max(0, ANKLE_Y - end[1]) * 12);
+    const footAngle = toesUp
+      ? (Math.atan2(end[1] - joint[1], end[0] - joint[0]) * 180) / Math.PI - 90
+      : Math.min(60, Math.max(0, ankleY - end[1]) * 12);
     return { knee: joint, ankle: end, footAngle };
   }
   const knee = polar(hip, THIGH, v[0]);
@@ -175,8 +200,12 @@ function leg(
 
 export function skeleton(demo: Demo, ms: number): Skeleton {
   const { pose, label, target } = poseAt(demo, ms);
-  const near = leg(pose.hip, demo.legs.near, pose.near);
-  const far = leg(pose.hip, demo.legs.far, pose.far);
+  const apart = demo.above ? 9 : 0;
+  const nearHip: Vec = [pose.hip[0], pose.hip[1] + apart];
+  const farHip: Vec = [pose.hip[0], pose.hip[1] - apart];
+  const ankleY = demo.ankleY ?? ANKLE_Y;
+  const near = leg(nearHip, demo.legs.near, pose.near, ankleY, !!demo.toesUp);
+  const far = leg(farHip, demo.legs.far, pose.far, ankleY, false);
   const shoulder = polar(pose.hip, TORSO, pose.torso);
   const head = polar(shoulder, HEAD_R + 3, pose.torso);
 
@@ -190,13 +219,19 @@ export function skeleton(demo: Demo, ms: number): Skeleton {
         : near.knee;
     handTarget = lerpVec(rest, grip, clasp);
   }
-  const arm = solveTwoBone(shoulder, handTarget, UPPER_ARM, FOREARM, -1);
+  let arm = solveTwoBone(shoulder, handTarget, UPPER_ARM, FOREARM, -1);
+  if (pose.armFk) {
+    const joint = polar(shoulder, UPPER_ARM, pose.armFk[0]);
+    arm = { joint, end: polar(joint, FOREARM, pose.armFk[0] - pose.armFk[1]) };
+  }
 
   const toe = (ankle: Vec, footAngle: number): Vec =>
     demo.foot ? polar(ankle, FOOT, footAngle) : ankle;
 
   return {
     hip: pose.hip,
+    nearHip,
+    farHip,
     shoulder,
     head,
     nearKnee: near.knee,
@@ -246,7 +281,158 @@ const lying = (extra: Partial<Pose> = {}): Pose => ({
 
 const FOOT_FLAT: Vec = [-50, 95];
 
+/** Sitting in a chair, facing right, feet flat. */
+const sit = (extra: Partial<Pose> = {}): Pose => ({
+  hip: [88, 120],
+  torso: -90,
+  near: [128, ANKLE_Y],
+  far: [122, ANKLE_Y],
+  arm: [20, 30],
+  ...extra,
+});
+const seat: Prop[] = [
+  floorLine,
+  { kind: "line", x1: 74, y1: 66, x2: 74, y2: GROUND },
+  { kind: "line", x1: 74, y1: 128, x2: 114, y2: 128 },
+  { kind: "line", x1: 110, y1: 128, x2: 110, y2: GROUND },
+];
+const sitting = { view: "Side-on", legs: { near: "ik", far: "ik" }, foot: true, work: "arm" } as const;
+
+/** Assisted exercises after a stroke. The near side is the weak side; drawn mirrored for a left one. */
+const strokeDemos: Demo[] = [
+  {
+    ...sitting,
+    slug: "stroke-elbow-bend",
+    title: "Elbow bending with a glass",
+    held: "glass",
+    support: [{ at: "forearm", from: 55 }],
+    props: seat,
+    keyframes: [
+      { at: 0, label: "Helper supports the forearm and the hand on the glass", pose: sit({ armFk: [88, 88] }) },
+      { at: 900, label: "Bend the elbow up", pose: sit({ armFk: [88, 88] }) },
+      { at: 2600, label: "Pause", target: true, pose: sit({ armFk: [84, 142] }) },
+      { at: 3200, label: "Lower slowly", target: true, pose: sit({ armFk: [84, 142] }) },
+      { at: 5600, label: "Lower slowly", pose: sit({ armFk: [88, 88] }) },
+    ],
+  },
+  {
+    ...sitting,
+    slug: "stroke-table-reach",
+    title: "Table reach with a cloth",
+    held: "cloth",
+    support: [{ at: "hand", from: -50 }],
+    props: [
+      ...seat,
+      { kind: "line", x1: 104, y1: 107, x2: 206, y2: 107 },
+      { kind: "line", x1: 198, y1: 107, x2: 198, y2: GROUND },
+    ],
+    keyframes: [
+      { at: 0, label: "Hand on the cloth, with another hand on top", pose: sit({ arm: [20, 30] }) },
+      { at: 900, label: "Slide forward, trunk upright", pose: sit({ arm: [20, 30] }) },
+      { at: 2700, label: "Pause", target: true, pose: sit({ arm: [42, 30] }) },
+      { at: 3200, label: "Slide back", target: true, pose: sit({ arm: [42, 30] }) },
+      { at: 5200, label: "Slide back", pose: sit({ arm: [20, 30] }) },
+    ],
+  },
+  {
+    ...sitting,
+    slug: "stroke-shoulder-lift",
+    title: "Shoulder lifting forward",
+    support: [
+      { at: "elbow", from: 60 },
+      { at: "hand", from: 50 },
+    ],
+    props: seat,
+    keyframes: [
+      { at: 0, label: "Helper supports under the elbow and hand", pose: sit({ armFk: [82, 14] }) },
+      { at: 900, label: "Lift only as far as is pain-free", pose: sit({ armFk: [82, 14] }) },
+      { at: 3000, label: "Shoulder level is the limit", target: true, pose: sit({ armFk: [6, 6] }) },
+      { at: 3700, label: "Lower gently. Never pull the arm.", target: true, pose: sit({ armFk: [6, 6] }) },
+      { at: 6200, label: "Lower gently. Never pull the arm.", pose: sit({ armFk: [82, 14] }) },
+    ],
+  },
+  {
+    slug: "stroke-bridging",
+    title: "Bridging",
+    view: "Side-on",
+    legs: { near: "ik", far: "ik" },
+    foot: true,
+    ankleY: 131,
+    support: [{ at: "knee", from: -40 }],
+    props: [matLine],
+    keyframes: [
+      { at: 0, label: "Knees bent, feet flat. Helper steadies the weak knee.", pose: lying({ near: [158, 131], far: [152, 131] }) },
+      { at: 900, label: "Lift your hips", pose: lying({ near: [158, 131], far: [152, 131] }) },
+      { at: 2500, label: "Hold briefly, breathing normally", target: true, pose: lying({ hip: [96.4, 107], torso: 147.2, near: [158, 131], far: [152, 131] }) },
+      { at: 3500, label: "Lower slowly", target: true, pose: lying({ hip: [96.4, 107], torso: 147.2, near: [158, 131], far: [152, 131] }) },
+      { at: 5700, label: "Lower slowly", pose: lying({ near: [158, 131], far: [152, 131] }) },
+    ],
+  },
+  {
+    slug: "stroke-leg-out-in",
+    title: "Leg out and in",
+    view: "From above",
+    legs: { near: "fk", far: "fk" },
+    foot: false,
+    above: true,
+    support: [{ at: "shin", from: 60 }],
+    props: [
+      { kind: "line", x1: 18, y1: 40, x2: 222, y2: 40 },
+      { kind: "line", x1: 18, y1: 144, x2: 222, y2: 144 },
+      { kind: "line", x1: 18, y1: 40, x2: 18, y2: 144 },
+      { kind: "line", x1: 222, y1: 40, x2: 222, y2: 144 },
+    ],
+    keyframes: [
+      { at: 0, label: "Legs together, toes pointing up", pose: lying({ hip: [104, 84], near: [1, 0], far: [-1, 0] }) },
+      { at: 700, label: "With help, slide the weak leg out to the side", pose: lying({ hip: [104, 84], near: [1, 0], far: [-1, 0] }) },
+      { at: 2600, label: "Keep the toes pointing up", target: true, pose: lying({ hip: [104, 84], near: [30, 0], far: [-1, 0] }) },
+      { at: 3200, label: "Slide it back in", target: true, pose: lying({ hip: [104, 84], near: [30, 0], far: [-1, 0] }) },
+      { at: 5400, label: "Slide it back in", pose: lying({ hip: [104, 84], near: [1, 0], far: [-1, 0] }) },
+    ],
+  },
+  {
+    slug: "stroke-knee-bend-ball",
+    title: "Knee bend with ball under heel",
+    view: "Side-on",
+    legs: { near: "ik", far: "fk" },
+    foot: true,
+    toesUp: true,
+    held: "ball",
+    support: [{ at: "knee", from: -60 }],
+    props: [matLine],
+    keyframes: [
+      { at: 0, label: "Heel on the ball, leg straight", pose: lying({ near: [181, 116], far: FOOT_FLAT }) },
+      { at: 800, label: "With help, roll it towards you", pose: lying({ near: [181, 116], far: FOOT_FLAT }) },
+      { at: 2700, label: "Do not let the knee fall out", target: true, pose: lying({ near: [146, 116], far: FOOT_FLAT }) },
+      { at: 3300, label: "Straighten slowly", target: true, pose: lying({ near: [146, 116], far: FOOT_FLAT }) },
+      { at: 5700, label: "Straighten slowly", pose: lying({ near: [181, 116], far: FOOT_FLAT }) },
+    ],
+  },
+  {
+    slug: "stroke-hip-lift-edge",
+    title: "Hip lift from the edge of the bed",
+    view: "Side-on",
+    legs: { near: "fk", far: "fk" },
+    foot: false,
+    support: [{ at: "shin", from: 20 }],
+    props: [
+      floorLine,
+      { kind: "line", x1: 14, y1: 104, x2: 212, y2: 104 },
+      { kind: "line", x1: 20, y1: 104, x2: 20, y2: GROUND },
+      { kind: "line", x1: 206, y1: 104, x2: 206, y2: GROUND },
+    ],
+    keyframes: [
+      { at: 0, label: "Lie near the edge. Helper stands on that side.", pose: lying({ hip: [104, 97], near: [1, 0], far: [0, 0] }) },
+      { at: 900, label: "Lower the weak leg out and down", pose: lying({ hip: [104, 97], near: [1, 0], far: [0, 0] }) },
+      { at: 2900, label: "Helper keeps hold of the leg", target: true, pose: lying({ hip: [104, 97], near: [28, 18], far: [0, 0] }) },
+      { at: 3500, label: "Lift it back up", target: true, pose: lying({ hip: [104, 97], near: [28, 18], far: [0, 0] }) },
+      { at: 5900, label: "Lift it back up", pose: lying({ hip: [104, 97], near: [1, 0], far: [0, 0] }) },
+    ],
+  },
+];
+
 export const demos: Demo[] = [
+  ...strokeDemos,
   {
     slug: "mini-squat",
     title: "Mini squat",
@@ -656,6 +842,13 @@ export const demos: Demo[] = [
     ],
   },
 ];
+
+/** The forearm-turning demo is a close-up of a hand, not a figure: see ForearmDemo. */
+export const FOREARM_DEMO = "stroke-forearm-turn";
+
+export function hasDemo(slug: string): boolean {
+  return slug === FOREARM_DEMO || !!getDemo(slug);
+}
 
 export function getDemo(slug: string): Demo | undefined {
   return demos.find((d) => d.slug === slug);

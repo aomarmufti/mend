@@ -149,7 +149,11 @@ export function TodayScreen() {
         <Card className="bg-white p-4">
           <p className="font-sans text-sm font-extrabold">Welcome to your plan</p>
           <ol className="mt-1.5 list-decimal space-y-1 pl-4 font-sans text-xs text-ink/65">
-            <li>Do today&apos;s session below. It takes about {sessionMinutes(usable)} minutes.</li>
+            <li>
+              {active.shape.sessions.length > 1
+                ? "Do the morning session, then the night one before bed. Rest whenever it's needed."
+                : `Do today's session below. It takes about ${sessionMinutes(usable)} minutes.`}
+            </li>
             <li>Tell us how your {area} feels. That&apos;s how we track your progress.</li>
             <li>Come back tomorrow. A short session each day builds your streak and your results.</li>
           </ol>
@@ -167,6 +171,37 @@ export function TodayScreen() {
             <Link href={`/start/plan?c=${active.plan.conditionSlug}`} className={`${btnPrimary} mt-3`}>
               See options
             </Link>
+          </>
+        ) : active.shape.sessions.length > 0 ? (
+          <>
+            <p className="font-sans text-sm text-ink/60">
+              {finished
+                ? "Done for today. Nice work."
+                : `${usable.length - remaining.length} of ${usable.length} done, each with your helper`}
+            </p>
+            {active.shape.sessions.map((s) => {
+              const mine = usable.filter((e) => e.assisted?.slot === s.slot);
+              const left = mine.filter((e) => !done.has(e.slug));
+              if (mine.length === 0) return null;
+              return (
+                <div key={s.slot} className="mt-4">
+                  <div className="flex items-baseline justify-between">
+                    <p className="font-sans text-sm font-extrabold">{s.label}</p>
+                    <span className="font-sans text-xs text-ink/55">
+                      {left.length === 0 ? "Done" : `about ${sessionMinutes(left)} min`}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-col gap-2">
+                    {mine.map((e) => (
+                      <ExerciseRow key={e.slug} exercise={e} done={done.has(e.slug)} locked={false} />
+                    ))}
+                  </div>
+                  <Link href={`/session?slot=${s.slot}`} className={`${left.length ? btnPrimary : btnSecondary} mt-3`}>
+                    {left.length === 0 ? "Go again" : left.length < mine.length ? "Continue" : `Start the ${s.slot} session`}
+                  </Link>
+                </div>
+              );
+            })}
           </>
         ) : finished ? (
           <>

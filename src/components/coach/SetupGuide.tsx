@@ -15,6 +15,12 @@ const CAPTIONS_LYING = [
   "Lie side-on, whole body in the picture",
 ];
 
+const CAPTIONS_SITTING = [
+  "Prop your phone up at chest height",
+  "Leave 2 metres of space",
+  "Sit side-on, from your head to your hips in the picture",
+];
+
 const WHITE = "rgba(255,255,255,0.92)";
 const MINT = "#34D3A0";
 
@@ -34,6 +40,16 @@ function PersonSide({ x }: { x: number }) {
     <g stroke={WHITE} strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" fill="none">
       <circle cx={x + 3} cy="72" r="10" fill={WHITE} stroke="none" />
       <path d={`M${x + 1} 86L${x - 3} 135M${x + 1} 94L${x + 22} 114M${x - 3} 135L${x + 14} 172L${x + 12} 208M${x - 3} 135L${x - 26} 208`} />
+    </g>
+  );
+}
+
+function PersonSitting({ x }: { x: number }) {
+  return (
+    <g stroke={WHITE} strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+      <circle cx={x} cy="98" r="10" fill={WHITE} stroke="none" />
+      <path d={`M${x} 112V164H${x - 32}V208M${x} 122L${x - 6} 144L${x - 28} 146`} />
+      <path d={`M${x + 12} 120V208M${x + 12} 170H${x - 26}`} strokeWidth="3" opacity="0.5" />
     </g>
   );
 }
@@ -66,10 +82,20 @@ function Brackets({ x, y, w, h }: { x: number; y: number; w: number; h: number }
  * up, step back, stand (or lie) side-on with your whole body in the picture. Plays
  * by itself and can be skipped. The camera and model load behind it.
  */
-export function SetupGuide({ posture, onDone }: { posture: "standing" | "lying"; onDone: () => void }) {
+export function SetupGuide({
+  posture,
+  captions: own,
+  onDone,
+}: {
+  posture: "standing" | "sitting" | "lying";
+  /** Three captions to use instead, where this exercise is set up differently. */
+  captions?: string[];
+  onDone: () => void;
+}) {
   const [step, setStep] = useState(0);
   const lying = posture === "lying";
-  const captions = lying ? CAPTIONS_LYING : CAPTIONS_STANDING;
+  const sitting = posture === "sitting";
+  const captions = own ?? (lying ? CAPTIONS_LYING : sitting ? CAPTIONS_SITTING : CAPTIONS_STANDING);
   // The parent re-renders constantly while the camera runs; the timers must not restart each time.
   const doneRef = useRef(onDone);
   useEffect(() => {
@@ -129,7 +155,7 @@ export function SetupGuide({ posture, onDone }: { posture: "standing" | "lying";
           {/* the person walks back, then turns side-on */}
           <g
             style={{
-              opacity: step >= 1 && !lying ? 1 : 0,
+              opacity: step >= 1 && !lying && !sitting ? 1 : 0,
               transform: step >= 1 ? "translateX(0)" : "translateX(-90px)",
               transition: "opacity .6s, transform 1.3s ease-out",
             }}
@@ -141,6 +167,11 @@ export function SetupGuide({ posture, onDone }: { posture: "standing" | "lying";
               <PersonSide x={px} />
             </g>
           </g>
+          {sitting && (
+            <g style={{ opacity: step >= 1 ? 1 : 0, transition: "opacity .6s" }}>
+              <PersonSitting x={px} />
+            </g>
+          )}
           {lying && (
             <g style={{ opacity: step >= 1 ? 1 : 0, transition: "opacity .6s" }}>
               <PersonLying x={px - 10} />
@@ -158,7 +189,7 @@ export function SetupGuide({ posture, onDone }: { posture: "standing" | "lying";
         <p key={step} className="font-display text-[22px] leading-tight font-extrabold">
           {captions[step]}
         </p>
-        <p className="mt-1.5 font-sans text-xs text-white/55">Then get into position and hold.</p>
+        <p className="mt-1.5 font-sans text-xs text-white/55">{own ? "Then rest in the starting position." : "Then get into position and hold."}</p>
         <div className="mt-4 flex justify-center gap-2" aria-hidden="true">
           {[0, 1, 2].map((i) => (
             <span key={i} className={`h-1.5 rounded-full transition-all ${i === step ? "w-6 bg-mint" : "w-1.5 bg-white/25"}`} />
