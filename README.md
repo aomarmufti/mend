@@ -47,6 +47,29 @@ Built from the "Mend App Flow" design. Screens, in journey order:
 
 `/session` runs today's exercises back to back and ends with a summary.
 
+### Stroke recovery
+
+`/start/stroke` offers arm, leg, or both. The eight assisted exercises, their
+doses and warnings live in `src/data/strokeExercises.ts`, transcribed from a
+physiotherapist's home exercise sheet written for one person; the app says so
+wherever the plan is offered. They split into a morning (arm, sitting) and a
+night (leg, in bed) session: `/session?slot=morning|night`. The weak side is a
+setting (`weakSide` in `prefs.ts`).
+
+A helper is usually in the picture, so these runs differ in the coach:
+
+- `patientLock.ts` detects up to three people, picks the one in the exercise's
+  posture during line-up (tap someone to override), then follows that torso.
+  If they can't be found the answer is nobody, never the other person.
+- `OwnArm` drops frames where the wrist has landed on the helper's hand.
+- `assistedMath.ts` reads only the weak side, and judges each rep against where
+  that limb was resting. **The travel each movement needs is an estimate**: no
+  footage of assisted exercise has been through it.
+- Forearm turning has no camera check. It is ticked off ten reps at a time.
+
+Rest lengths, helper tips and `STROKE_RED_FLAGS` are ours, not the sheet's, and
+need clinical sign-off.
+
 ### Prototype limits
 
 - **Sign-in is a stub.** Apple / Google record which button was pressed in

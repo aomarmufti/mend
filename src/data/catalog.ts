@@ -15,25 +15,38 @@ import type { ReferenceClip } from "@/components/coach/ReferenceLoop";
 import { exercises, stageOrder, type Exercise, type Stage } from "@/data/exercises";
 import { coachedExercises, NEEDS_FOOTAGE, type Calibration } from "@/data/coachedExercises";
 import { mobilityExercises, getMobilityForCondition, type MobilityExercise } from "@/data/mobilityExercises";
+import {
+  SLOT_LABEL,
+  STROKE_PROVENANCE,
+  STROKE_STOP_NOTE,
+  strokeCoach,
+  strokeExercises,
+  strokeMinutes,
+  fillSide,
+  type SessionSlot,
+  type StrokeExercise,
+  REST_EVERY,
+} from "@/data/strokeExercises";
 import { getArea, getCondition, type Condition } from "@/data/conditions";
 
 /** How the user does this exercise in the app. */
 export type ExerciseMode = "camera" | "timer" | "cues";
 
-export type Framing = "side" | "front";
-export type Posture = "standing" | "lying";
+export type Framing = "side" | "front" | "any";
+export type Posture = "standing" | "sitting" | "lying";
 
 /** The dose the timer / counter works to when the camera is not in use. */
 export type ManualDose =
   | { kind: "hold"; holdSec: number; sets: number }
-  | { kind: "reps"; reps: number; holdSec?: number };
+  /** `sets` of `reps`; `block` reps are ticked off per tap, for doses too long to tap one by one. */
+  | { kind: "reps"; reps: number; holdSec?: number; sets?: number; block?: number };
 
 export interface CatalogExercise {
   slug: string;
   name: string;
   /** Present for programme exercises. */
   stage: Stage | null;
-  source: "pfps" | "filmed";
+  source: "pfps" | "filmed" | "stroke";
   dosage: string;
   /** "Hold 15 seconds, 3 times" — the dose as a sentence. */
   doseLine: string;
@@ -51,6 +64,8 @@ export interface CatalogExercise {
   manual: ManualDose;
   /** Why there is no camera check, where there is none. */
   noCameraReason: string | null;
+  /** Done with a helper, on the weak side. Text has {side} / {other} until `forSide` fills it. */
+  assisted?: { slot: SessionSlot; part: "arm" | "leg"; tips: string[]; stop: string; minutes: number };
   /** Set once the dose has been adjusted for this person (src/lib/useDose.ts). */
   dose?: DoseInfo;
 }
@@ -114,6 +129,7 @@ export function doseLine(manual: ManualDose, coach: HoldExerciseConfig | null): 
     const sec = Math.round((coach.hold?.minHoldMs ?? 15_000) / 1000);
     return `Hold ${sec} seconds, ${coach.targetReps} times`;
   }
+  if (manual.kind === "reps" && manual.sets) return `${manual.reps} reps × ${manual.sets} sets, assisted`;
   if (coach) return `${coach.targetReps} reps`;
   if (manual.kind === "hold") return `Hold ${manual.holdSec} seconds, ${manual.sets} times`;
   return manual.holdSec
@@ -184,10 +200,52 @@ function fromMobility(m: MobilityExercise): CatalogExercise {
   };
 }
 
+function fromStroke(e: StrokeExercise): CatalogExercise {
+  const coach = strokeCoach(e);
+  const manual: ManualDose = { kind: "reps", reps: e.reps, sets: e.sets, block: REST_EVERY };
+  return {
+    slug: e.slug,
+    name: e.name,
+    stage: null,
+    source: "stroke",
+    dosage: `${e.reps} reps × ${e.sets} sets, assisted`,
+    doseLine: doseLine(manual, coach),
+    steps: e.steps,
+    cues: e.cues,
+    mode: coach ? "camera" : "cues",
+    coach,
+    calibration: coach ? "protocol" : null,
+    provenance: coach ? STROKE_PROVENANCE : null,
+    reference: null,
+    // Beyond the foot of the bed the body is seen end-on, neither side nor front.
+    framing: e.movement === "legOut" || e.movement === "legLower" ? "any" : "side",
+    posture: e.posture,
+    setup: e.setup,
+    manual,
+    noCameraReason: e.noCameraReason ?? null,
+    assisted: { slot: e.slot, part: e.part, tips: e.tips, stop: STROKE_STOP_NOTE, minutes: strokeMinutes(e) },
+  };
+}
+
 export const catalog: CatalogExercise[] = [
   ...exercises.map(fromProgramme),
   ...mobilityExercises.map(fromMobility),
+  ...strokeExercises.map(fromStroke),
 ];
+
+/** An assisted exercise written out for this person's weak side. Others come back unchanged. */
+export function forSide(e: CatalogExercise, side: "left" | "right" | null): CatalogExercise {
+  if (!e.assisted) return e;
+  const f = (t: string) => fillSide(t, side);
+  return {
+    ...e,
+    steps: e.steps.map(f),
+    cues: e.cues.map(f),
+    setup: f(e.setup),
+    coach: e.coach && { ...e.coach, setupHint: f(e.coach.setupHint) },
+    assisted: { ...e.assisted, tips: e.assisted.tips.map(f) },
+  };
+}
 
 export function getCatalogExercise(slug: string | undefined): CatalogExercise | undefined {
   return catalog.find((e) => e.slug === slug);
@@ -210,6 +268,8 @@ export interface PlanShape {
   stages: { stage: Stage; exercises: CatalogExercise[] }[];
   /** Filmed stretches offered under this condition. */
   stretches: CatalogExercise[];
+  /** Sessions done at different times of day. Empty when there is one session a day. */
+  sessions: { slot: SessionSlot; label: string; exercises: CatalogExercise[] }[];
 }
 
 export function planFor(conditionSlug: string): PlanShape | null {
@@ -220,9 +280,11 @@ export function planFor(conditionSlug: string): PlanShape | null {
     .map((m) => getCatalogExercise(m.slug)!)
     .filter(Boolean);
   const staged = condition.programme === "pfps";
+  const parts = condition.programme === "stroke" ? (condition.parts ?? []) : [];
+  const assisted = catalog.filter((e) => e.assisted && parts.includes(e.assisted.part));
   return {
     condition,
-    areaLabel: area?.label ?? condition.name,
+    areaLabel: condition.planLabel ?? area?.label ?? condition.name,
     staged,
     stages: staged
       ? stageOrder.map((stage) => ({
@@ -231,6 +293,9 @@ export function planFor(conditionSlug: string): PlanShape | null {
         }))
       : [],
     stretches,
+    sessions: (["morning", "night"] as const)
+      .map((slot) => ({ slot, label: SLOT_LABEL[slot], exercises: assisted.filter((e) => e.assisted!.slot === slot) }))
+      .filter((s) => s.exercises.length > 0),
   };
 }
 
@@ -242,14 +307,17 @@ export function conditionIsReady(c: Condition): boolean {
 /** Today's session: the current stage for a programme, the stretches otherwise. */
 export function sessionFor(plan: PlanShape, stage: Stage): CatalogExercise[] {
   if (plan.staged) return plan.stages.find((s) => s.stage === stage)?.exercises ?? [];
+  if (plan.sessions.length) return plan.sessions.flatMap((s) => s.exercises);
   return plan.stretches;
 }
 
 /** Rough minutes, for "about 9 minutes". Three a piece covers setup and rest. */
 export function sessionMinutes(list: CatalogExercise[]): number {
-  return Math.max(3, list.length * 3);
+  return Math.max(3, list.reduce((n, e) => n + (e.assisted?.minutes ?? 3), 0));
 }
 
 export function areaLowerLabel(label: string): string {
+  // "How is your stroke recovery today?" asks nothing a pain score can answer.
+  if (label.startsWith("Stroke")) return "weaker side";
   return label.split(/\s+(?:&|and)\s+/)[0].toLowerCase();
 }

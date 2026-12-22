@@ -2,7 +2,7 @@
 // makes them read as a body rather than a drawing: bones keep their length at
 // every moment of the loop, planted feet stay on the ground, and every exercise
 // in the catalog has something to show when there is no filmed clip.
-import { demos, getDemo, skeleton, loopLength, THIGH, SHIN, TORSO } from '../src/components/coach/exerciseDemos.ts';
+import { demos, getDemo, hasDemo, skeleton, loopLength, THIGH, SHIN, TORSO } from '../src/components/coach/exerciseDemos.ts';
 import { catalog } from '../src/data/catalog.ts';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -14,7 +14,7 @@ for (const d of demos) {
   let worstThigh = 0, worstShin = 0, worstTorso = 0, lowest = -Infinity;
   for (let t = 0; t < len; t += 25) {
     const s = skeleton(d, t);
-    worstThigh = Math.max(worstThigh, Math.abs(dist(s.hip, s.nearKnee) - THIGH), Math.abs(dist(s.hip, s.farKnee) - THIGH));
+    worstThigh = Math.max(worstThigh, Math.abs(dist(s.nearHip, s.nearKnee) - THIGH), Math.abs(dist(s.farHip, s.farKnee) - THIGH));
     worstShin = Math.max(worstShin, Math.abs(dist(s.nearKnee, s.nearAnkle) - SHIN), Math.abs(dist(s.farKnee, s.farAnkle) - SHIN));
     worstTorso = Math.max(worstTorso, Math.abs(dist(s.hip, s.shoulder) - TORSO));
     lowest = Math.max(lowest, s.nearAnkle[1], s.farAnkle[1], s.nearToe[1], s.farToe[1], s.nearKnee[1], s.farKnee[1]);
@@ -36,7 +36,7 @@ for (const d of demos) {
 
 // Every exercise needs either a filmed clip or a demo.
 for (const e of catalog) {
-  const covered = !!e.reference || e.slug === 'heel-slides' || !!getDemo(e.slug);
+  const covered = !!e.reference || e.slug === 'heel-slides' || hasDemo(e.slug);
   check(covered, `${e.slug}: no filmed clip and no demo`);
 }
 console.log(`${catalog.filter((e) => e.reference).length} filmed, ${catalog.filter((e) => !e.reference && getDemo(e.slug)).length} demos, heel-slides figure`);

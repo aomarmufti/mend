@@ -35,7 +35,10 @@ export function ManualCoach({
   const router = useRouter();
   const dose = exercise.manual;
   const holdSec = dose.kind === "hold" ? dose.holdSec : (dose.holdSec ?? 0);
-  const target = dose.kind === "hold" ? dose.sets : dose.reps;
+  // Long doses are ticked off a block at a time: nobody holding a weak arm can tap 100 times.
+  const block = dose.kind === "reps" ? (dose.block ?? 1) : 1;
+  const doseSets = dose.kind === "reps" ? (dose.sets ?? 1) : 1;
+  const target = dose.kind === "hold" ? dose.sets : (dose.reps * doseSets) / block;
   const unit = dose.kind === "hold" ? "Set" : "Rep";
   const timed = holdSec > 0;
 
@@ -86,22 +89,33 @@ export function ManualCoach({
     stopSpeaking();
     const durationMs = Date.now() - startedAt;
     const best = Math.max(0, ...sets.map((s) => s.heldMs));
+    const reps = sets.length * block;
+    // One entry per set, so it reads the same as a set the camera counted.
+    const perSet = target / doseSets;
+    const details: SetDetail[] =
+      block === 1
+        ? sets
+        : Array.from({ length: Math.ceil(sets.length / perSet) }, (_, i) => ({
+            heldMs: 0,
+            form: null,
+            partial: sets.length < (i + 1) * perSet || undefined,
+          }));
     logExercise({
       conditionSlug: readActiveConditionSlug(),
       exerciseSlug: exercise.slug,
       exerciseName: exercise.name,
-      reps: sets.length,
-      sets: dose.kind === "hold" ? sets.length : 1,
+      reps,
+      sets: dose.kind === "hold" ? sets.length : Math.max(1, block === 1 ? 1 : details.length),
       durationMs,
       avgScore: null,
       selfReported: true,
-      target,
+      target: target * block,
       partialReps: sets.filter((s) => s.partial).length || undefined,
-      setDetails: sets,
+      setDetails: details,
       bestHoldMs: best || undefined,
     });
     if (sets.length > 0) markCompletedToday();
-    const result: CoachResult = { reps: sets.length, partials: 0, sets, durationMs };
+    const result: CoachResult = { reps, partials: 0, sets: details, durationMs };
     if (onFinish) onFinish(result);
     else router.push(exitHref);
   };
@@ -124,13 +138,21 @@ export function ManualCoach({
           </button>
           <span className="font-sans text-sm font-extrabold">{exercise.name}</span>
           <span className="font-sans text-xs font-bold text-ink/50">
-            {unit} {Math.min(sets.length + 1, target)} of {target}
+            {block === 1
+              ? `${unit} ${Math.min(sets.length + 1, target)} of ${target}`
+              : `Set ${Math.min(doseSets, Math.floor(sets.length / (target / doseSets)) + 1)} of ${doseSets}`}
           </span>
         </div>
 
+        {exercise.assisted && (
+          <p className="mt-4 rounded-2xl bg-amber-soft px-3.5 py-3 font-sans text-xs leading-relaxed font-semibold text-ink/80">
+            {exercise.assisted.stop}
+          </p>
+        )}
+
         <div className="flex flex-1 flex-col items-center justify-center py-8">
           <Ring pct={pct} size={190} stroke={12}>
-            {timed ? `${Math.ceil(holdSec - elapsed)}s` : sets.length}
+            {timed ? `${Math.ceil(holdSec - elapsed)}s` : sets.length * block}
           </Ring>
           <p className="mt-4 text-center font-sans text-sm text-ink/60">
             {complete
@@ -139,7 +161,13 @@ export function ManualCoach({
                 ? exercise.cues[0]
                 : timed
                   ? `Get into position, then start the ${holdSec} second ${dose.kind === "hold" ? "hold" : "rep"}.`
-                  : "Tap once for every rep you do."}
+                  : block > 1
+                    ? sets.length > 0 && sets.length % (target / doseSets) === 0
+                      ? "That's a set. Have a longer rest before the next one."
+                      : sets.length > 0
+                        ? `Rest, then do the next ${block}. ${exercise.cues[0]}`
+                        : `Do ${block}, then tap. Rest after every ${block}.`
+                    : "Tap once for every rep you do."}
           </p>
         </div>
 
@@ -147,7 +175,7 @@ export function ManualCoach({
           <Card className="mb-3 flex flex-wrap gap-1.5 p-3">
             {sets.map((s, i) => (
               <span key={i} className="rounded-full bg-success-soft px-2.5 py-1 font-sans text-[11px] font-bold text-success">
-                {unit} {i + 1}
+                {block > 1 ? `${(i + 1) * block} reps` : `${unit} ${i + 1}`}
                 {timed ? `: ${Math.round(s.heldMs / 1000)}s` : " ✓"}
               </span>
             ))}
@@ -171,7 +199,7 @@ export function ManualCoach({
             )
           ) : (
             <button type="button" onClick={() => bank(0, false)} className={btnPrimary}>
-              Rep done
+              {block > 1 ? `${block} reps done` : "Rep done"}
             </button>
           ))}
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getDemo, skeleton, stillTime, type Demo, type Skeleton, type Vec } from "@/components/coach/exerciseDemos";
+import { FOREARM_DEMO, getDemo, skeleton, stillTime, type Demo, type Skeleton, type SupportPoint, type Vec } from "@/components/coach/exerciseDemos";
 
 /**
  * An animated demonstration of what an exercise should look like, for the
@@ -13,38 +13,163 @@ function seg(a: Vec, b: Vec) {
   return { x1: a[0], y1: a[1], x2: b[0], y2: b[1] };
 }
 
+const mid = (a: Vec, b: Vec): Vec => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+/** Where on the body a helper's hand goes. */
+function supportPoint(s: Skeleton, at: SupportPoint): Vec {
+  switch (at) {
+    case "forearm":
+      return mid(s.elbow, s.hand);
+    case "hand":
+      return s.hand;
+    case "elbow":
+      return s.elbow;
+    case "knee":
+      return s.nearKnee;
+    case "shin":
+      return mid(s.nearKnee, s.nearAnkle);
+  }
+}
+
+const HELPER = "#3B8FE6";
+
+function Held({ demo, s }: { demo: Demo; s: Skeleton }) {
+  const [x, y] = s.hand;
+  if (demo.held === "glass") return <path d={`M${x - 1} ${y - 9}h9l-1.5 13h-6z`} className="fill-white stroke-ink/40" strokeWidth="1.5" />;
+  if (demo.held === "cloth") return <rect x={x - 8} y={y + 0.5} width="22" height="4" rx="2" className="fill-amber/60" />;
+  if (demo.held === "ball") return <circle cx={s.nearAnkle[0]} cy={s.nearAnkle[1] + 13} r="9" className="fill-amber/40 stroke-amber" strokeWidth="1.5" />;
+  return null;
+}
+
 function Figure({ demo, s }: { demo: Demo; s: Skeleton }) {
   const emphasise = demo.highlight === "nearThigh" && s.target;
+  const armWork = demo.work === "arm";
+  const legLine = armWork ? "stroke-ink/30" : "stroke-moss";
+  const legDot = armWork ? "fill-ink/30" : "fill-moss";
   return (
     <>
       {/* The resting leg first, flat and quiet, so the working leg sits on top. */}
-      <line {...seg(s.hip, s.farKnee)} className="stroke-ink/20" strokeWidth="5" strokeLinecap="round" />
+      <line {...seg(s.farHip, s.farKnee)} className="stroke-ink/20" strokeWidth="5" strokeLinecap="round" />
       <line {...seg(s.farKnee, s.farAnkle)} className="stroke-ink/20" strokeWidth="5" strokeLinecap="round" />
       {demo.foot && <line {...seg(s.farAnkle, s.farToe)} className="stroke-ink/20" strokeWidth="4" strokeLinecap="round" />}
 
-      {/* Torso, head and arm. */}
-      <line {...seg(s.hip, s.shoulder)} className="stroke-ink/35" strokeWidth="6" strokeLinecap="round" />
+      {/* Torso and head. From above, the trunk has a width and both arms show. */}
+      {demo.above ? (
+        <>
+          <path
+            d={`M${s.hip[0]} ${s.hip[1] - 11}L${s.shoulder[0]} ${s.shoulder[1] - 17}V${s.shoulder[1] + 17}L${s.hip[0]} ${s.hip[1] + 11}Z`}
+            className="fill-ink/15 stroke-ink/25"
+            strokeWidth="4"
+            strokeLinejoin="round"
+          />
+          {[-1, 1].map((k) => (
+            <line key={k} x1={s.shoulder[0] + 2} y1={s.shoulder[1] + 20 * k} x2={s.shoulder[0] + 50} y2={s.shoulder[1] + 25 * k} className="stroke-ink/25" strokeWidth="3.5" strokeLinecap="round" />
+          ))}
+        </>
+      ) : (
+        <line {...seg(s.hip, s.shoulder)} className="stroke-ink/35" strokeWidth="6" strokeLinecap="round" />
+      )}
       <circle cx={s.head[0]} cy={s.head[1]} r="9" className="fill-ink/25" />
-      <line {...seg(s.shoulder, s.elbow)} className="stroke-ink/30" strokeWidth="3.5" strokeLinecap="round" />
-      <line {...seg(s.elbow, s.hand)} className="stroke-ink/30" strokeWidth="3.5" strokeLinecap="round" />
+      {!demo.above && !armWork && (
+        <>
+          <line {...seg(s.shoulder, s.elbow)} className="stroke-ink/30" strokeWidth="3.5" strokeLinecap="round" />
+          <line {...seg(s.elbow, s.hand)} className="stroke-ink/30" strokeWidth="3.5" strokeLinecap="round" />
+        </>
+      )}
 
       {/* The working leg. */}
       {emphasise && (
-        <line {...seg(s.hip, s.nearKnee)} className="stroke-amber/40" strokeWidth="13" strokeLinecap="round" />
+        <line {...seg(s.nearHip, s.nearKnee)} className="stroke-amber/40" strokeWidth="13" strokeLinecap="round" />
       )}
-      <line {...seg(s.hip, s.nearKnee)} className="stroke-moss" strokeWidth="5.5" strokeLinecap="round" />
-      <line {...seg(s.nearKnee, s.nearAnkle)} className="stroke-moss" strokeWidth="5.5" strokeLinecap="round" />
-      {demo.foot && <line {...seg(s.nearAnkle, s.nearToe)} className="stroke-moss" strokeWidth="4" strokeLinecap="round" />}
+      <line {...seg(s.nearHip, s.nearKnee)} className={legLine} strokeWidth="5.5" strokeLinecap="round" />
+      <line {...seg(s.nearKnee, s.nearAnkle)} className={legLine} strokeWidth="5.5" strokeLinecap="round" />
+      {demo.foot && <line {...seg(s.nearAnkle, s.nearToe)} className={legLine} strokeWidth="4" strokeLinecap="round" />}
 
-      <circle cx={s.hip[0]} cy={s.hip[1]} r="4.5" className="fill-pine" />
-      <circle cx={s.nearKnee[0]} cy={s.nearKnee[1]} r="4.5" className="fill-moss" />
-      <circle cx={s.nearAnkle[0]} cy={s.nearAnkle[1]} r="3.5" className="fill-moss" />
+      <circle cx={s.nearHip[0]} cy={s.nearHip[1]} r="4.5" className={armWork ? "fill-ink/30" : "fill-pine"} />
+      <circle cx={s.nearKnee[0]} cy={s.nearKnee[1]} r="4.5" className={legDot} />
+      <circle cx={s.nearAnkle[0]} cy={s.nearAnkle[1]} r="3.5" className={legDot} />
+
+      <Held demo={demo} s={s} />
+
+      {/* The working arm, on top of everything it passes in front of. */}
+      {armWork && (
+        <>
+          <line {...seg(s.shoulder, s.elbow)} className="stroke-moss" strokeWidth="5.5" strokeLinecap="round" />
+          <line {...seg(s.elbow, s.hand)} className="stroke-moss" strokeWidth="5.5" strokeLinecap="round" />
+          <circle cx={s.shoulder[0]} cy={s.shoulder[1]} r="4.5" className="fill-pine" />
+          <circle cx={s.elbow[0]} cy={s.elbow[1]} r="4" className="fill-moss" />
+          <circle cx={s.hand[0]} cy={s.hand[1]} r="4" className="fill-moss" />
+        </>
+      )}
+
+      {/* The helper: hands and forearms only, in their own colour. */}
+      {demo.support?.map(({ at, from }) => {
+        const p = supportPoint(s, at);
+        const r = (from * Math.PI) / 180;
+        const near: Vec = [p[0] + 5 * Math.cos(r), p[1] + 5 * Math.sin(r)];
+        const far: Vec = [p[0] + 34 * Math.cos(r), p[1] + 34 * Math.sin(r)];
+        return (
+          <g key={at} opacity="0.75">
+            <line {...seg(near, far)} stroke={HELPER} strokeWidth="5" strokeLinecap="round" />
+            <circle cx={near[0]} cy={near[1]} r="5" fill={HELPER} />
+          </g>
+        );
+      })}
     </>
   );
 }
 
-export function ExerciseDemo({ slug, className = "", compact = false }: { slug: string; className?: string; compact?: boolean }) {
+const TURN_MS = 5_600;
+
+/**
+ * Forearm turning, seen from above: a close-up of the hand, because on a whole
+ * figure the movement would be invisible. Turning about the forearm squashes the
+ * hand to its edge and opens it again showing the other face.
+ */
+function ForearmFigure({ ms }: { ms: number }) {
+  // 1 palm up, -1 palm down.
+  const face = Math.cos((ms / TURN_MS) * 2 * Math.PI);
+  const up = face >= 0;
+  const h = Math.max(0.16, Math.abs(face));
+  return (
+    <>
+      <rect x="14" y="26" width="212" height="122" rx="10" className="fill-mist/40 stroke-mist" strokeWidth="3" />
+      <line x1="22" y1="90" x2="108" y2="90" className="stroke-moss" strokeWidth="24" strokeLinecap="round" />
+      <g transform={`translate(0 90) scale(1 ${(up ? -h : h).toFixed(3)})`}>
+        {/* A right hand: the thumb is nearest the viewer palm up, and goes to the far side palm down. */}
+        <line x1="122" y1="-14" x2="146" y2="-31" className="stroke-moss" strokeWidth="9" strokeLinecap="round" />
+        {[-14, -5, 4, 13].map((y, i) => (
+          <line key={y} x1="146" y1={y} x2={[176, 182, 179, 169][i]} y2={y * 1.15} className="stroke-moss" strokeWidth="8" strokeLinecap="round" />
+        ))}
+        <rect x="108" y="-19" width="44" height="38" rx="13" className="fill-moss" />
+        {up && <path d="M116 -8Q130 0 122 14M120 -12Q136 -8 146 -10" className="fill-none stroke-white/70" strokeWidth="2" strokeLinecap="round" />}
+        <g opacity={up ? 1 : 0.25}>
+          <line x1="156" y1="26" x2="156" y2="-34" className="stroke-ink/50" strokeWidth="4" strokeLinecap="round" />
+          <ellipse cx="156" cy="-44" rx="8" ry="12" className="fill-ink/50" />
+        </g>
+      </g>
+      <g opacity="0.75">
+        <line x1="86" y1="142" x2="94" y2="106" stroke={HELPER} strokeWidth="9" strokeLinecap="round" />
+        <circle cx="95" cy="103" r="9" fill={HELPER} />
+      </g>
+    </>
+  );
+}
+
+export function ExerciseDemo({
+  slug,
+  className = "",
+  compact = false,
+  mirror = false,
+}: {
+  slug: string;
+  className?: string;
+  compact?: boolean;
+  /** Draw it for the left side: the figures are built with the right side nearest. */
+  mirror?: boolean;
+}) {
   const demo = getDemo(slug);
+  const forearm = slug === FOREARM_DEMO;
   // Start on the target position, so the server render, and anyone who prefers
   // reduced motion, sees the position the exercise is about rather than a
   // neutral rest pose.
@@ -52,10 +177,10 @@ export function ExerciseDemo({ slug, className = "", compact = false }: { slug: 
   const raf = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!demo) return;
+    if (!demo && !forearm) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (reduced) return;
-    const start = performance.now() - stillTime(demo) + 600;
+    const start = performance.now() - (demo ? stillTime(demo) - 600 : 0);
     const tick = () => {
       setMs(performance.now() - start);
       raf.current = requestAnimationFrame(tick);
@@ -64,10 +189,17 @@ export function ExerciseDemo({ slug, className = "", compact = false }: { slug: 
     return () => {
       if (raf.current) cancelAnimationFrame(raf.current);
     };
-  }, [demo]);
+  }, [demo, forearm]);
 
-  if (!demo) return null;
-  const s = skeleton(demo, ms);
+  if (!demo && !forearm) return null;
+  const s = demo ? skeleton(demo, ms) : null;
+  const title = demo ? demo.title : "Forearm turning with a spoon";
+  const view = demo ? demo.view : "From above";
+  const turn = (((ms % TURN_MS) + TURN_MS) % TURN_MS) / TURN_MS;
+  const label = s ? s.label : turn < 0.25 || turn > 0.9 ? "Palm up" : turn < 0.5 ? "With help, turn the palm down" : turn < 0.6 ? "Palm down" : "With help, turn the palm up";
+  const helped = forearm || !!demo?.support;
+  // From above, left and right swap top to bottom. Side-on, they swap end to end.
+  const flip = !mirror ? undefined : forearm || demo?.above ? "translate(0 180) scale(1 -1)" : "translate(240 0) scale(-1 1)";
 
   return (
     <div className={className}>
@@ -76,12 +208,20 @@ export function ExerciseDemo({ slug, className = "", compact = false }: { slug: 
           viewBox="0 0 240 180"
           className="block aspect-[4/3] w-full"
           role="img"
-          aria-label={`Animated demonstration: ${demo.title}. ${s.label}`}
+          aria-label={`Animated demonstration: ${title}. ${label}`}
         >
-          {demo.props.map((p, i) => (
-            <line key={i} {...{ x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2 }} className="stroke-mist" strokeWidth="3" strokeLinecap="round" />
-          ))}
-          <Figure demo={demo} s={s} />
+          <g transform={flip}>
+            {demo && s ? (
+              <>
+                {demo.props.map((p, i) => (
+                  <line key={i} {...{ x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2 }} className="stroke-mist" strokeWidth="3" strokeLinecap="round" />
+                ))}
+                <Figure demo={demo} s={s} />
+              </>
+            ) : (
+              <ForearmFigure ms={ms} />
+            )}
+          </g>
         </svg>
 
         {!compact && (
@@ -90,10 +230,15 @@ export function ExerciseDemo({ slug, className = "", compact = false }: { slug: 
               Target movement
             </span>
             <span className="absolute top-1.5 right-2 rounded-full bg-white/80 px-2 py-0.5 font-sans text-[9px] font-semibold tracking-wide text-ink/50 uppercase">
-              {demo.view}
+              {view}
             </span>
+            {helped && (
+              <span className="absolute top-7 right-2 flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 font-sans text-[9px] font-semibold tracking-wide text-ink/60 uppercase">
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: HELPER }} /> Helper
+              </span>
+            )}
             <p className="absolute inset-x-2 bottom-1.5 rounded-lg bg-white/85 px-2 py-1 text-center font-sans text-[11px] leading-snug font-semibold text-ink/70">
-              {s.label}
+              {label}
             </p>
           </>
         )}

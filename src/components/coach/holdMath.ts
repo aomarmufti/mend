@@ -1,4 +1,5 @@
 import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type { AssistedSignal } from "@/components/coach/assistedMath";
 import { LANDMARK, analyseFrame, jointAngle, type Point, type Side } from "@/components/coach/poseMath";
 
 /**
@@ -355,7 +356,13 @@ export type HoldSignal =
    * original reference implementation), against the resting hip height
    * captured during calibration. In position means both checks are good.
    */
-  | { kind: "heelSlide" };
+  | { kind: "heelSlide" }
+  /**
+   * A movement a helper assists, on the person's weak side only. Judged against
+   * where that limb was resting, so it needs more than one frame's landmarks:
+   * the coach calls `evaluateAssisted` for these instead of `evaluateSignal`.
+   */
+  | AssistedSignal;
 
 /**
  * How far outside a target a reading can drift before quality reads zero.
@@ -426,6 +433,8 @@ export interface SignalReading {
    * correcting.
    */
   hint?: string;
+  /** Something to ease off now, even while in position. */
+  warn?: string;
 }
 
 function visible(p: NormalizedLandmark | undefined, min = 0.5): p is NormalizedLandmark {
@@ -496,6 +505,9 @@ export function evaluateSignal(
   torsoLength: number | null,
   hipBaselines: { left: number | null; right: number | null } = { left: null, right: null },
 ): SignalReading | null {
+  // Needs the weak side and its resting position. Never guess at either here.
+  if (signal.kind === "assisted") return null;
+
   if (signal.kind === "heelSlide") {
     const preliminary = analyseFrame(landmarks, aspect, null);
     if (!preliminary) return null;

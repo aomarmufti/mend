@@ -33,12 +33,12 @@ export function AreaPicker({ adding }: { adding: boolean }) {
       <SetupHeader
         step={1}
         back={adding ? "/plan" : profile.account ? undefined : "/welcome"}
-        title="Where does it hurt?"
+        title="What do you need help with?"
         subtitle="Your plan is built around this."
       />
 
       <div className="mt-5 grid grid-cols-2 gap-2.5">
-        {bodyAreas.map((area) => {
+        {bodyAreas.map((area, i) => {
           const status = statusOf(area);
           const notified = profile.notifyAreas.includes(area.slug);
           const inner = (
@@ -53,17 +53,20 @@ export function AreaPicker({ adding }: { adding: boolean }) {
               </Pill>
             </Card>
           );
+          // An odd last card takes the full row rather than leaving a gap.
+          const span = i === bodyAreas.length - 1 && i % 2 === 0 ? "col-span-2" : "";
           return status === "soon" ? (
             <button
               key={area.slug}
               type="button"
               onClick={() => toggleNotifyArea(area.slug)}
               aria-pressed={notified}
+              className={span}
             >
               {inner}
             </button>
           ) : (
-            <Link key={area.slug} href={`/start/${area.slug}${q}`}>
+            <Link key={area.slug} href={`/start/${area.slug}${q}`} className={span}>
               {inner}
             </Link>
           );

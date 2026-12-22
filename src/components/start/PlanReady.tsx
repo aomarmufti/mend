@@ -14,6 +14,8 @@ import { Card, Pill, ProgressBar, btnPrimary, eyebrow } from "@/components/ui/ki
 import { SignInButtons } from "@/components/flow/SignInButtons";
 import { track } from "@/lib/analytics";
 import { planFor, sessionFor, sessionMinutes } from "@/data/catalog";
+import { STROKE_SOURCE_NOTE } from "@/data/strokeExercises";
+import { WeakSidePicker } from "@/components/exercise/WeakSidePicker";
 import {
   TRIAL_DAYS,
   addPlan,
@@ -46,7 +48,7 @@ export function PlanReady({ conditionSlug, adding }: { conditionSlug: string; ad
 
   const exerciseCount = plan.staged
     ? plan.stages.reduce((n, s) => n + s.exercises.length, 0)
-    : plan.stretches.length;
+    : sessionFor(plan, "Early").length;
   const minutes = sessionMinutes(sessionFor(plan, "Early"));
 
   const finish = (withTrial: boolean) => {
@@ -91,17 +93,20 @@ export function PlanReady({ conditionSlug, adding }: { conditionSlug: string; ad
         <p className="font-display text-lg font-extrabold">{plan.areaLabel}</p>
         <p className="font-sans text-sm text-ink/60">{plan.condition.name}</p>
         <div className="mt-3 flex justify-between font-sans text-xs font-semibold text-ink/70">
-          {plan.staged ? <span>3 stages</span> : <span>Stretches</span>}
+          {plan.staged ? <span>3 stages</span> : plan.sessions.length ? <span>{plan.sessions.map((s) => (s.slot === "morning" ? "Morning" : "Night")).join(" + ")}</span> : <span>Stretches</span>}
           <span>{exerciseCount} exercises</span>
           <span>{minutes} min a day</span>
         </div>
         {!plan.staged && (
           <p className="mt-3 rounded-xl bg-chip px-3 py-2 font-sans text-[11px] leading-relaxed text-ink/60">
-            No clinically sourced programme exists for this condition in Reknit yet, so this plan is
-            general mobility work for the area, not a prescription.
+            {plan.sessions.length
+              ? STROKE_SOURCE_NOTE
+              : "No clinically sourced programme exists for this condition in Reknit yet, so this plan is general mobility work for the area, not a prescription."}
           </p>
         )}
       </Card>
+
+      {plan.sessions.length > 0 && <WeakSidePicker className="mt-2.5" />}
 
       <Card className="mt-2.5 flex items-center justify-between py-3">
         <label htmlFor="reminder" className="font-sans text-sm font-bold">

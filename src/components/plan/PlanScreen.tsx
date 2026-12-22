@@ -5,7 +5,9 @@ import { useState } from "react";
 import { Card, Pill, ProgressBar, btnSecondary, eyebrow } from "@/components/ui/kit";
 import { ExerciseRow } from "@/components/plan/ExerciseRow";
 import { BodyAreaIcon } from "@/components/BodyAreaIcon";
-import { planFor } from "@/data/catalog";
+import { planFor, sessionMinutes } from "@/data/catalog";
+import { STROKE_SOURCE_NOTE, STROKE_STOP_NOTE } from "@/data/strokeExercises";
+import { WeakSidePicker } from "@/components/exercise/WeakSidePicker";
 import { stageDescription, stageOrder } from "@/data/exercises";
 import {
   advanceStage,
@@ -151,6 +153,24 @@ export function PlanScreen() {
             </div>
           )}
         </>
+      ) : shape.sessions.length > 0 ? (
+        <>
+          <WeakSidePicker />
+          <p className="rounded-2xl bg-amber-soft px-3.5 py-3 font-sans text-xs leading-relaxed font-semibold text-ink/80">
+            {STROKE_STOP_NOTE}
+          </p>
+          {shape.sessions.map((s) => (
+            <div key={s.slot} className="flex flex-col gap-2 pt-1">
+              <div className="flex items-center justify-between">
+                <p className={eyebrow}>{s.label}</p>
+                <span className="font-sans text-xs text-ink/55">about {sessionMinutes(s.exercises)} min</span>
+              </div>
+              {s.exercises.map((e) => (
+                <ExerciseRow key={e.slug} exercise={e} done={done.has(e.slug)} locked={locked(e.slug)} />
+              ))}
+            </div>
+          ))}
+        </>
       ) : (
         <Card>
           <p className="font-sans text-sm font-extrabold">General mobility work</p>
@@ -225,7 +245,11 @@ export function PlanScreen() {
             Help, feedback or report pain
           </Link>
         </p>
-        <p>Programme from NHS Lanarkshire PFPS guidance. Confirm against the source before clinical use.</p>
+        <p>
+          {shape.sessions.length > 0
+            ? STROKE_SOURCE_NOTE
+            : "Programme from NHS Lanarkshire PFPS guidance. Confirm against the source before clinical use."}
+        </p>
       </div>
     </div>
   );

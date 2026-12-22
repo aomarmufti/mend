@@ -155,5 +155,15 @@ export const VOICE = {
     tone(660, 140);
     speak(`Rest's over. Get set for set ${nextSet}.`);
   },
+  /** A rest between blocks of reps or sets. `done` says what was just finished. */
+  restNow: (done: string, sec: number) => {
+    tone(880, 160);
+    buzz(100);
+    speak(`${done} Rest for ${sec} seconds.`);
+  },
+  carryOn: (nextRep: number) => {
+    tone(660, 140);
+    speak(nextRep === 1 ? "Rest's over. Ready for the next set." : `Rest's over. Carry on from ${nextRep}.`);
+  },
   unreadable: () => speak("I can't see you — check your whole body is in frame."),
 };
