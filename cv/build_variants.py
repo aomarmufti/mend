@@ -51,7 +51,7 @@ BOOK_SALLA = proj("AI/ML Book Recommendation App","NLP Recommender System","Pyth
 SEEDS_SALLA = proj("Seeds","CRM Platform for Tutoring","Next.js, Node.js, PostgreSQL, Stripe",[
  "Product owner and developer of a consumer booking, billing and payouts platform for tutoring, integrating Stripe and Cal.com",
  "Managed Jira backlog (epics, user stories, acceptance criteria) and ran UAT across 7 user journeys, including mobile",
- "Delivered an admin revenue dashboard, highlighting key financial metrics for the CEO; used an AI-assisted UX and conversion-funnel review to find and fix signup and booking blockers"])
+ "Delivered an admin revenue dashboard, highlighting key financial and operational metrics for the CEO"])
 
 def page(ey_order, projects, skills_extra="", skills_first=None, tweak="li{margin-bottom:1.5px}.entry{margin-bottom:4px}h2{margin:8px 0 3px}body{padding:9mm 16mm 5mm}p{margin-bottom:1.5px}"):
     ey = ul([EY[k] for k in ey_order])
@@ -107,13 +107,17 @@ V = {
  'Product_Development_Manager': page(['DASH','VOCAB','HR','CRM','WORKIVA'], SEEDS_PD+"\n"+RESEARCH,
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, UX and funnel review, stakeholder presentations, Claude Code</p>'),
  'Product_Manager_Ecommerce': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_SALLA+"\n"+RESEARCH_SHORT+"\n"+BOOK_SALLA,
-     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}",
+     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}a{color:#000;text-decoration:underline}",
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, UX and funnel review, C-suite/Board engagement</p>'),
  'Delivery_Program_Manager': page(['CRM','WORKIVA','DASH','HR','VOCAB'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
 _s=V['Product_Manager_Ecommerce']
-for a,b in [('Product Lead - owning MVP','Product Manager - owning MVP'),('Built the website (JavaScript','Coded the website (JavaScript'),
+for a,b in [('Product Lead - owning MVP','Product Manager - owning MVP'),
+ ('<span>Seeds | <i>CRM Platform for Tutoring</i></span>','<span>Seeds | <i>CRM Platform for Tutoring</i> | <a href="https://www.seedsinstitute.co.uk">www.seedsinstitute.co.uk</a></span>'),
+ ('<span>Reknit | <i>AI Physiotherapy App</i></span>','<span>Reknit | <i>AI Physiotherapy App</i> | <a href="https://www.reknit.co.uk">www.reknit.co.uk</a></span>'),
+ ('<p><b>Data/Backend</b>: PostgreSQL, Node.js, Databricks, Azure (ADLS, ADF), AWS (Direct Connect, S3), Cloudera, REST APIs</p>','<p><b>Cloud/Data</b>: Databricks, Azure (ADLS, ADF), AWS, PostgreSQL</p>'),
+ ('<b>Volunteering</b>: Fundraised','<b>Volunteering</b>: Volunteer at Roots Academy UK; fundraised'),('; Climbed O2','; climbed O2'),('Built the website (JavaScript','Coded the website (JavaScript'),
  ('English (Native), Urdu/Hindi (Fluent) &amp; Arabic (Intermediate)','English (Native), Arabic (Intermediate) &amp; Urdu/Hindi (Fluent)')]:
     assert a in _s,a; _s=_s.replace(a,b)
 V['Product_Manager_Ecommerce']=_s
