@@ -101,26 +101,20 @@ def page(ey_order, projects, skills_extra="", skills_first=None, tweak="li{margi
 </body></html>'''
 
 V = {
- 'AI_Engineer': page(['VOCAB','DASH','WORKIVA','HR','CRM'], BOOK_TECH+"\n"+RESEARCH+"\n"+SEEDS_TECH),
- 'Product_Manager': page(['DASH','VOCAB','HR','CRM','WORKIVA'], SEEDS_PROD+"\n"+RESEARCH+"\n"+BOOK_ONE,
+ 'AI_Engineer': page(['DASH','CRM','VOCAB','HR','WORKIVA'], BOOK_TECH+"\n"+RESEARCH+"\n"+SEEDS_TECH),
+ 'Product_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_PROD+"\n"+RESEARCH+"\n"+BOOK_ONE,
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, stakeholder presentations, Claude Code</p>'),
- 'Product_Development_Manager': page(['DASH','VOCAB','HR','CRM','WORKIVA'], SEEDS_PD+"\n"+RESEARCH,
+ 'Product_Development_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_PD+"\n"+RESEARCH,
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, UX and funnel review, stakeholder presentations, Claude Code</p>'),
  'Product_Manager_Ecommerce': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_SALLA+"\n"+RESEARCH_SHORT+"\n"+BOOK_SALLA,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}a{color:#000;text-decoration:underline}",
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, UX and funnel review, C-suite/Board engagement</p>'),
- 'Delivery_Program_Manager': page(['CRM','WORKIVA','DASH','HR','VOCAB'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
+ 'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
-_s=V['Product_Manager_Ecommerce']
-for a,b in [('Product Lead - owning MVP','Product Manager - owning MVP'),
- ('<span>Seeds | <i>CRM Platform for Tutoring</i></span>','<span>Seeds | <i>CRM Platform for Tutoring</i> | <a href="https://www.seedsinstitute.co.uk">www.seedsinstitute.co.uk</a></span>'),
- ('<span>Reknit | <i>AI Physiotherapy App</i></span>','<span>Reknit | <i>AI Physiotherapy App</i> | <a href="https://www.reknit.co.uk">www.reknit.co.uk</a></span>'),
- ('<p><b>Data/Backend</b>: PostgreSQL, Node.js, Databricks, Azure (ADLS, ADF), AWS (Direct Connect, S3), Cloudera, REST APIs</p>','<p><b>Cloud/Data</b>: Databricks, Azure (ADLS, ADF), AWS, PostgreSQL</p>'),
- ('<b>Volunteering</b>: Fundraised','<b>Volunteering</b>: Volunteer at Roots Academy UK; fundraised'),('; Climbed O2','; climbed O2'),('Built the website (JavaScript','Coded the website (JavaScript'),
- ('English (Native), Urdu/Hindi (Fluent) &amp; Arabic (Intermediate)','English (Native), Arabic (Intermediate) &amp; Urdu/Hindi (Fluent)')]:
-    assert a in _s,a; _s=_s.replace(a,b)
-V['Product_Manager_Ecommerce']=_s
+GEN = [('Product Lead - owning MVP', 'Product Manager - owning MVP'), ('<span>Seeds | <i>CRM Platform for Tutoring</i></span>', '<span>Seeds | <i>CRM Platform for Tutoring</i> | <a href="https://www.seedsinstitute.co.uk">www.seedsinstitute.co.uk</a></span>'), ('<span>Reknit | <i>AI Physiotherapy App</i></span>', '<span>Reknit | <i>AI Physiotherapy App</i> | <a href="https://www.reknit.co.uk">www.reknit.co.uk</a></span>'), ('<p><b>Data/Backend</b>: PostgreSQL, Node.js, Databricks, Azure (ADLS, ADF), AWS (Direct Connect, S3), Cloudera, REST APIs</p>', '<p><b>Cloud/Data</b>: Databricks, Azure (ADLS, ADF), AWS, PostgreSQL</p>'), ('<b>Volunteering</b>: Fundraised', '<b>Volunteering</b>: Volunteer at Roots Academy UK; fundraised'), ('; Climbed O2', '; climbed O2'), ('Built the website (JavaScript', 'Coded the website (JavaScript'), ('English (Native), Urdu/Hindi (Fluent) &amp; Arabic (Intermediate)', 'English (Native), Arabic (Intermediate) &amp; Urdu/Hindi (Fluent)'), ('Built an AI physiotherapy app', 'Created an AI physiotherapy app'), ('Wrote the Jira backlog', 'Managed Jira backlog'), ('Built an admin revenue dashboard; used an AI-assisted UX and conversion-funnel review to find and fix signup and booking blockers', 'Delivered an admin revenue dashboard, highlighting key financial and operational metrics for the CEO'), ('Built a recommendation engine using', 'Developed a recommendation engine using'), ('Cleaned and normalised raw text (deduplication, feature extraction); built a data pipeline', 'Normalised raw text (deduplication, feature extraction); engineered a data pipeline'), ('Built a TF-IDF recommender', 'Developed a TF-IDF recommender'), ('stakeholder presentations, Claude Code', 'C-suite/Board engagement'), ('stakeholder presentations', 'C-suite/Board engagement')]
+for _k in V:
+    for a,b in GEN: V[_k]=V[_k].replace(a,b)
 for name, html in V.items():
     pathlib.Path(f'variants/{name}.html').write_text(html)
 print(list(V))
