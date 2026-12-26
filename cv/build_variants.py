@@ -3,7 +3,7 @@ base = pathlib.Path('cv.html').read_text()
 css = re.search(r'<style>(.*?)</style>', base, re.S).group(1).replace('url(fonts/', 'url(../fonts/')
 
 EY = dict(
- CRM="Data Delivery Lead on a $10M+ CRM data migration for a MENA client, working on-site in Riyadh: architected data connectivity with AWS Direct Connect to the client's on-premises Cloudera",
+ CRM="Data Delivery Lead on a multi-$M CRM data migration for a MENA client, working on-site in Riyadh: architected data connectivity with AWS Direct Connect to the client's on-premises Cloudera",
  VOCAB="Led the design, prototyping for an AI Arabic Vocab Test &amp; presented demo to the CEO of a leading Jordanian EdTech App, targeting up to 25% engagement uplift",
  WORKIVA="Built the API integration between Databricks &amp; Workiva - public sector; performed QA testing; delivered training on executing pipelines with Azure (ADLS &amp; ADF); successful team-delivery led to a £360k contract extension",
  DASH="Product Lead - owning MVP &amp; delivery of two Rshiny dashboards, illustrating a £1bn+ procurement spend - engineering transformation logic in Python (pandas); using a Databricks pipeline",
@@ -112,6 +112,8 @@ V = {
  'Senior_Product_Owner': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_PD+"\n"+RESEARCH_SHORT+"\n"+BOOK_ONE,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}",
      skills_extra='<p><b>Product</b>: Jira, user stories, acceptance criteria, UAT, UX and funnel review, C-suite/Board engagement</p>'),
+ 'AI_Applications_Engineer': page(['WORKIVA','CRM','DASH','VOCAB','HR'], RESEARCH+"\n"+BOOK_TECH+"\n"+SEEDS_TECH,
+     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
@@ -119,6 +121,7 @@ GEN = [('Product Lead - owning MVP', 'Product Manager - owning MVP'), ('<span>Se
 for _k in V:
     for a,b in GEN: V[_k]=V[_k].replace(a,b)
 V['Senior_Product_Owner']=V['Senior_Product_Owner'].replace('owning MVP &amp; delivery of two Rshiny','owning MVP &amp; Agile delivery of two Rshiny')
+V['AI_Applications_Engineer']=V['AI_Applications_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 for name, html in V.items():
     pathlib.Path(f'variants/{name}.html').write_text(html)
 print(list(V))
