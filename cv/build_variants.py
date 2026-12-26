@@ -109,6 +109,9 @@ V = {
  'Product_Manager_Ecommerce': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_SALLA+"\n"+RESEARCH_SHORT+"\n"+BOOK_SALLA,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}a{color:#000;text-decoration:underline}",
      skills_extra='<p><b>Product</b>: Jira, user stories, UAT, MVP scoping, UX and funnel review, C-suite/Board engagement</p>'),
+ 'Senior_Product_Owner': page(['DASH','CRM','VOCAB','HR','WORKIVA'], SEEDS_PD+"\n"+RESEARCH_SHORT+"\n"+BOOK_ONE,
+     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}",
+     skills_extra='<p><b>Product</b>: Jira, user stories, acceptance criteria, UAT, UX and funnel review, C-suite/Board engagement</p>'),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
