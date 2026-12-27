@@ -122,6 +122,8 @@ V = {
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
  'Solutions_Engineer': page(['CRM','WORKIVA','VOCAB','HR','DASH'], SEEDS_TECH+"\n"+RESEARCH_SHORT+"\n"+BOOK_ONE,
      skills_extra='<p><b>Consulting</b>: client-facing delivery, solution demos, client training, C-suite/Board engagement</p>'),
+ 'People_Data_Lead': page(['DASH','HR','VOCAB','WORKIVA','CRM'], BOOK_TECH+"\n"+RESEARCH_SHORT+"\n"+SEEDS_PD,
+     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
