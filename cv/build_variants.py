@@ -114,6 +114,8 @@ V = {
      skills_extra='<p><b>Product</b>: Jira, user stories, acceptance criteria, UAT, UX and funnel review, C-suite/Board engagement</p>'),
  'AI_Applications_Engineer': page(['WORKIVA','CRM','DASH','VOCAB','HR'], RESEARCH+"\n"+BOOK_TECH+"\n"+SEEDS_TECH,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
+ 'Solutions_Consultant': page(['VOCAB','CRM','WORKIVA','HR','DASH'], RESEARCH_SHORT+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
+     skills_extra='<p><b>Consulting</b>: client-facing delivery, solution demos, client training, C-suite/Board engagement</p>'),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
