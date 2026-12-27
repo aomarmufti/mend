@@ -120,6 +120,8 @@ V = {
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
  'Applied_AI_Engineer': page(['WORKIVA','VOCAB','CRM','HR','DASH'], RESEARCH+"\n"+SEEDS_TECH+"\n"+BOOK_TECH,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
+ 'Solutions_Engineer': page(['CRM','WORKIVA','VOCAB','HR','DASH'], SEEDS_TECH+"\n"+RESEARCH_SHORT+"\n"+BOOK_ONE,
+     skills_extra='<p><b>Consulting</b>: client-facing delivery, solution demos, client training, C-suite/Board engagement</p>'),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
@@ -130,6 +132,7 @@ V['Senior_Product_Owner']=V['Senior_Product_Owner'].replace('owning MVP &amp; de
 V['AI_Applications_Engineer']=V['AI_Applications_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 V['AI_Engineer_Saudi']=V['AI_Engineer_Saudi'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 V['Applied_AI_Engineer']=V['Applied_AI_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
+V['Solutions_Engineer']=V['Solutions_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 for name, html in V.items():
     pathlib.Path(f'variants/{name}.html').write_text(html)
 print(list(V))
