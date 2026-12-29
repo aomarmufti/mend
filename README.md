@@ -70,6 +70,20 @@ A helper is usually in the picture, so these runs differ in the coach:
 Rest lengths, helper tips and `STROKE_RED_FLAGS` are ours, not the sheet's, and
 need clinical sign-off.
 
+### Scapular winging
+
+`/start/shoulder` offers it. Seven exercises in one daily session, transcribed
+from an exercise sheet into `src/data/scapularExercises.ts`, done alone. They
+reuse the one-sided counting in `assistedMath.ts` with `solo: true`; the side is
+its own setting (`shoulderSide`), separate from the stroke one.
+
+- Wall push-ups, wall slides and band rows are counted by the camera, from arm
+  movement only. It can't see the shoulder blade. **The travel each needs is an
+  estimate**, not measured against footage.
+- Prone Y and T raises and scapular retraction use a timer that runs a whole set
+  by itself (`auto` on the manual dose), and the chest stretch a hold timer.
+- `SCAPULAR_RED_FLAGS` and the tips are ours and need clinical sign-off.
+
 ### Prototype limits
 
 - **Sign-in is a stub.** Apple / Google record which button was pressed in

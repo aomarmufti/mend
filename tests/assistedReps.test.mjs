@@ -5,6 +5,7 @@ import { MOVEMENTS, RestingPlace, afterRep, evaluateAssisted, limbOf, measure, t
 import { PatientLock, OwnArm } from '../src/components/coach/patientLock.ts';
 import { trackReps, resolveInPosition, initialRepTrackerState, initialReadability } from '../src/components/coach/holdMath.ts';
 import { strokeExercises, strokeCoach } from '../src/data/strokeExercises.ts';
+import { scapularExercises, scapularCoach } from '../src/data/scapularExercises.ts';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('PASS ', name); };
@@ -29,6 +30,16 @@ function frame(movement, side, k, { other = 0, noise = 0 } = {}) {
       if (movement === 'elbowBend') { el = at(sh, U, 88); wr = at(el, U, 88 - 88 - 50 * q); }
       if (movement === 'shoulderLift') { el = at(sh, U, 82 - 75 * q); wr = at(el, U, 72 - 70 * q); }
       if (movement === 'tableReach') { wr = [sh[0] + 0.06 + 0.1 * q, sh[1] + 0.13]; el = [(sh[0] + wr[0]) / 2 - 0.02, sh[1] + 0.09]; }
+      if (movement === 'wallPush') { el = at(sh, U, 8 + 47 * q); wr = at(el, U, 2 - 65 * q); }
+      if (movement === 'bandRow') { el = at(sh, U, 20 + 105 * q); wr = at(el, U, 8 - 18 * q); }
+      // Facing the camera: each arm goes out to its own side.
+      if (movement === 'wallSlide') {
+        const d = which === 0 ? 1 : -1, open = 88 + 58 * q;
+        const sx = [0.28 + 0.045 * d, 0.4], hx = [0.28 + 0.03 * d, 0.4 + T];
+        put(11 + which, sx); put(23 + which, hx);
+        el = [sx[0] + d * U * Math.sin((open * Math.PI) / 180), sx[1] + U * Math.cos((open * Math.PI) / 180)];
+        wr = [el[0] + d * 0.02, el[1] - U];
+      }
       put(13 + which, el); put(15 + which, wr);
     } else if (movement === 'legOut') {
       // seen from above the foot of the bed: head at the top, feet at the bottom
@@ -49,12 +60,16 @@ function frame(movement, side, k, { other = 0, noise = 0 } = {}) {
   if (limbOf(movement) === 'arm') both(25, [0.38, 0.6]);
   return lm;
 }
-const REPS = Object.fromEntries(strokeExercises.map((e) => [e.movement, strokeCoach(e)?.rep]));
+const REPS = Object.fromEntries([
+  ...strokeExercises.map((e) => [e.movement, strokeCoach(e)?.rep]),
+  ...scapularExercises.map((e) => [e.movement, scapularCoach(e)?.rep]),
+]);
+const SOLO = ['wallPush', 'wallSlide', 'bandRow'];
 /** Smooth there and back, `sec` a rep. */
 const cycle = (i, sec = 4) => (1 - Math.cos((i / 30 / sec) * 2 * Math.PI)) / 2;
 
 /** Drive the real chain, 30 frames a second. `scene(i)` gives every body in the picture. */
-function run(movement, side, frames, scene, posture = limbOf(movement) === 'arm' ? 'sitting' : 'lying') {
+function run(movement, side, frames, scene, posture = SOLO.includes(movement) ? 'standing' : limbOf(movement) === 'arm' ? 'sitting' : 'lying') {
   const lock = new PatientLock(posture), own = new OwnArm(), rest = new RestingPlace(movement);
   let rep = initialRepTrackerState, read = initialReadability, reps = 0;
   const warns = new Set();

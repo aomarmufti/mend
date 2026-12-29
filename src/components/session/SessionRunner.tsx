@@ -46,7 +46,7 @@ function Session({ active, slot, doneSlugs }: { active: ActivePlan; slot?: Sessi
   // Fixed at the start: resume with what is left today, or the whole session
   // again when everything is already done.
   const [list] = useState(() => {
-    const inSlot = active.usable.filter((e) => !slot || e.assisted?.slot === slot);
+    const inSlot = active.usable.filter((e) => !slot || e.oneSided?.slot === slot);
     const all = inSlot.length ? inSlot : active.usable;
     const left = all.filter((e) => !doneSlugs.has(e.slug));
     return left.length ? left : all;
@@ -78,7 +78,7 @@ function Session({ active, slot, doneSlugs }: { active: ActivePlan; slot?: Sessi
     const didAll = didAny && doneCount === outcomes.length;
     // With a morning and a night session, finishing one is not the end of the day.
     const later = active.shape.sessions.find(
-      (s) => s.slot !== list[0].assisted?.slot && s.exercises.some((e) => !doneSlugs.has(e.slug)),
+      (s) => s.slot !== list[0].oneSided?.slot && s.exercises.some((e) => !doneSlugs.has(e.slug)),
     );
     const { count: streak } = streakDetail(trainedDays(allRecords, allCompleted));
     return (
@@ -116,7 +116,7 @@ function Session({ active, slot, doneSlugs }: { active: ActivePlan; slot?: Sessi
                   </span>
                 </span>
                 {form !== null && (
-                  <span className="font-sans text-sm font-extrabold text-mint-deep">{exercise.assisted ? "range" : "form"} {form}</span>
+                  <span className="font-sans text-sm font-extrabold text-mint-deep">{exercise.oneSided ? "range" : "form"} {form}</span>
                 )}
               </Card>
             );

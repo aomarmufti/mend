@@ -17,6 +17,8 @@ export function GetReadyCard({
   sided = true,
   assisted = false,
   sideKnown = true,
+  unknownSide = "weaker",
+  sideTitle = "Which side is weaker? Only that side is counted.",
   onLeg,
   cta,
   onReady,
@@ -28,10 +30,14 @@ export function GetReadyCard({
   chooseLeg: boolean;
   /** Worked one leg at a time. Off for exercises that use both. */
   sided?: boolean;
-  /** Done with a helper on the weak side: ask which side that is, not which leg first. */
+  /** About one side of the body: ask which side that is, not which leg first. */
   assisted?: boolean;
   /** False until the weak side has been said once. Nothing starts before then. */
   sideKnown?: boolean;
+  /** The question over the two buttons, for one-sided exercises. */
+  sideTitle?: string;
+  /** What to call the side until they have said which it is. */
+  unknownSide?: string;
   onLeg: (l: "left" | "right") => void;
   cta: string;
   onReady: () => void;
@@ -40,9 +46,9 @@ export function GetReadyCard({
     <div className="absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 max-h-[78%] overflow-y-auto rounded-[26px] bg-white p-4 text-ink shadow-[0_16px_40px_rgba(0,0,0,.4)]">
       <p className="font-display text-xl font-extrabold">{title}</p>
       {chooseLeg || assisted ? (
-        <div className="mt-2.5" role="radiogroup" aria-label={assisted ? "Weaker side" : "Which leg first"}>
+        <div className="mt-2.5" role="radiogroup" aria-label={assisted ? sideTitle : "Which leg first"}>
           <p className="font-sans text-xs font-bold text-ink/60">
-            {assisted ? "Which side is weaker? Only that side is counted." : "Which leg first?"}
+            {assisted ? sideTitle : "Which leg first?"}
           </p>
           <div className="mt-1.5 grid grid-cols-2 gap-2">
             {(["left", "right"] as const).map((l) => (
@@ -70,7 +76,7 @@ export function GetReadyCard({
             <span className="mt-px flex h-5 w-5 flex-none items-center justify-center rounded-full bg-night text-[11px] font-extrabold text-white">
               {i + 1}
             </span>
-            <span>{assisted ? fillSide(s, sideKnown ? leg : null) : fill(s, leg)}</span>
+            <span>{assisted ? fillSide(s, sideKnown ? leg : null, unknownSide) : fill(s, leg)}</span>
           </li>
         ))}
       </ol>

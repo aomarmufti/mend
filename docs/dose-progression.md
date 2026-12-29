@@ -26,6 +26,8 @@ Draft clinical content, for sign-off under Shortcut 84. The code is `src/lib/dos
 | Mini squat, full squat | 5–15 (step 2) | | 5–15 a day |
 | Single leg squat, forward lunge | 5–15 (step 2) | | 5–15 a day |
 | Single leg stand | 3 sets fixed | 10–30s (step 5) | Aim for 10s, build up. **The 30s ceiling is provisional**: the guidance gives none. |
+| Scapular winging: wall push-ups, wall slides, band rows, retraction | 10–15 (step 1), 2 sets | retraction 5s fixed | 10–15 reps, 2–3 sets daily |
+| Scapular winging: chest stretch | 2–3 (step 1) | 20–30s (step 5) | Hold 20–30s, 2–3 times daily |
 | Active knee extension, PROM hip flexion, knee hugs, calf stretch | fixed | 15–30s (step 5) | Hold 15–30s |
 
 Exercises not listed (lumbar rolling, quad stretch) keep a fixed dose: their guidance gives no range.

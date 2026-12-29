@@ -29,8 +29,9 @@ export function ExerciseRunner({
   exitHref?: string;
   sessionLabel?: string;
 }) {
-  const { weakSide } = usePrefs();
-  const exercise = useMemo(() => forSide(raw, weakSide), [raw, weakSide]);
+  const prefs = usePrefs();
+  const side = raw.oneSided ? prefs[raw.oneSided.pref] : null;
+  const exercise = useMemo(() => forSide(raw, side), [raw, side]);
   // The coach can hand over to the timer when the camera can't be used
   // (permission denied, no one detected), without losing the exercise.
   const [useCamera, setUseCamera] = useState(camera);

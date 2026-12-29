@@ -14,6 +14,8 @@
  * exist. The catalog prefers a real clip whenever there is one.
  */
 
+import { getFrontDemo } from "@/components/coach/frontDemos";
+
 export type Vec = [number, number];
 
 export const THIGH = 40;
@@ -40,6 +42,8 @@ export interface Pose {
   clasp?: number;
   /** [upper arm angle, elbow bend] in degrees, for arm exercises. Replaces `arm`. */
   armFk?: Vec;
+  /** Elbow and hand exactly here, where the arm points towards or away from the viewer. */
+  armAt?: [Vec, Vec];
 }
 
 /** Where a helper's hand goes. */
@@ -74,7 +78,7 @@ export interface Demo {
   /** The limb being exercised. The leg unless said. */
   work?: "arm";
   /** What is in the hand, or under the heel. */
-  held?: "glass" | "cloth" | "ball";
+  held?: "glass" | "cloth" | "ball" | "band";
   /** Where the helper's hands support, and the way their arm comes in, degrees. */
   support?: { at: SupportPoint; from: number }[];
   /** Seen from above: the hips are drawn apart. */
@@ -156,6 +160,7 @@ export function blend(a: Pose, b: Pose, t: number): Pose {
     far: lerpVec(a.far, b.far, t),
     arm: lerpVec(a.arm, b.arm, t),
     clasp: lerp(a.clasp ?? 0, b.clasp ?? 0, t),
+    armAt: a.armAt && b.armAt ? [lerpVec(a.armAt[0], b.armAt[0], t), lerpVec(a.armAt[1], b.armAt[1], t)] : undefined,
     armFk: a.armFk && b.armFk ? lerpVec(a.armFk, b.armFk, t) : undefined,
   };
 }
@@ -224,6 +229,7 @@ export function skeleton(demo: Demo, ms: number): Skeleton {
     const joint = polar(shoulder, UPPER_ARM, pose.armFk[0]);
     arm = { joint, end: polar(joint, FOREARM, pose.armFk[0] - pose.armFk[1]) };
   }
+  if (pose.armAt) arm = { joint: pose.armAt[0], end: pose.armAt[1] };
 
   const toe = (ankle: Vec, footAngle: number): Vec =>
     demo.foot ? polar(ankle, FOOT, footAngle) : ankle;
@@ -297,6 +303,65 @@ const seat: Prop[] = [
   { kind: "line", x1: 110, y1: 128, x2: 110, y2: GROUND },
 ];
 const sitting = { view: "Side-on", legs: { near: "ik", far: "ik" }, foot: true, work: "arm" } as const;
+
+const upright = { view: "Side-on", legs: { near: "ik", far: "ik" }, foot: true, work: "arm" } as const;
+
+/** Leaning towards the wall as one straight line from the ankles, hands staying put. */
+const WALL_X = 164;
+const wallLean = (deg: number): Pose => {
+  const hip = polar([90, ANKLE_Y], THIGH + SHIN - 0.02, deg - 90);
+  const shoulder = polar(hip, TORSO, deg - 90);
+  return stand({ hip, torso: deg - 90, near: [90, ANKLE_Y], far: [84, ANKLE_Y], arm: [WALL_X - 5 - shoulder[0], 36 - shoulder[1]] });
+};
+export const BAND_ANCHOR: Vec = [222, 48];
+const row = (armFk: Vec) => stand({ hip: [92, 81], near: [98, ANKLE_Y], far: [80, ANKLE_Y], armFk });
+/** In a doorway, forearm up the frame. The arm points at the viewer, so it looks short. */
+const doorway = (dx: number): Pose =>
+  stand({ hip: [106 + dx, 85], near: [126, ANKLE_Y], far: [90, ANKLE_Y], armAt: [[104, 41], [104, 16]] });
+
+/** For a winging shoulder blade, done alone. See frontDemos.ts for the others. */
+const scapularDemos: Demo[] = [
+  {
+    ...upright,
+    slug: "scapular-wall-push-up",
+    title: "Wall push-up",
+    props: [floorLine, { kind: "line", x1: WALL_X, y1: 8, x2: WALL_X, y2: GROUND }],
+    keyframes: [
+      { at: 0, label: "Hands on the wall at shoulder height", pose: wallLean(8) },
+      { at: 700, label: "Bend your elbows, back straight", pose: wallLean(8) },
+      { at: 2500, label: "Push back until the arms are straight", target: true, pose: wallLean(19) },
+      { at: 3000, label: "Push back until the arms are straight", target: true, pose: wallLean(19) },
+      { at: 4800, label: "Push back until the arms are straight", pose: wallLean(8) },
+    ],
+  },
+  {
+    ...upright,
+    slug: "scapular-band-row",
+    title: "Resistance band row",
+    held: "band",
+    props: [floorLine, { kind: "line", x1: 222, y1: 8, x2: 222, y2: GROUND }],
+    keyframes: [
+      { at: 0, label: "Hold the band, arms out in front", pose: row([22, 14]) },
+      { at: 700, label: "Pull towards your ribs", pose: row([22, 14]) },
+      { at: 2200, label: "Squeeze your shoulder blades together", target: true, pose: row([128, 134]) },
+      { at: 3200, label: "Let it out slowly", target: true, pose: row([128, 134]) },
+      { at: 5200, label: "Let it out slowly", pose: row([22, 14]) },
+    ],
+  },
+  {
+    ...upright,
+    slug: "scapular-chest-stretch",
+    title: "Chest stretch in a doorway",
+    props: [floorLine, { kind: "line", x1: 98, y1: 8, x2: 98, y2: GROUND }],
+    keyframes: [
+      { at: 0, label: "Forearm on the door frame", pose: doorway(0) },
+      { at: 800, label: "Gently move forward, body upright", pose: doorway(0) },
+      { at: 2600, label: "Hold for 20 to 30 seconds", target: true, pose: doorway(16) },
+      { at: 5600, label: "Ease back", target: true, pose: doorway(16) },
+      { at: 7000, label: "Ease back", pose: doorway(0) },
+    ],
+  },
+];
 
 /** Assisted exercises after a stroke. The near side is the weak side; drawn mirrored for a left one. */
 const strokeDemos: Demo[] = [
@@ -433,6 +498,7 @@ const strokeDemos: Demo[] = [
 
 export const demos: Demo[] = [
   ...strokeDemos,
+  ...scapularDemos,
   {
     slug: "mini-squat",
     title: "Mini squat",
@@ -847,7 +913,7 @@ export const demos: Demo[] = [
 export const FOREARM_DEMO = "stroke-forearm-turn";
 
 export function hasDemo(slug: string): boolean {
-  return slug === FOREARM_DEMO || !!getDemo(slug);
+  return slug === FOREARM_DEMO || !!getDemo(slug) || !!getFrontDemo(slug);
 }
 
 export function getDemo(slug: string): Demo | undefined {

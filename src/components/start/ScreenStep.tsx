@@ -6,14 +6,15 @@ import { useRouter } from "next/navigation";
 import { SetupHeader } from "@/components/flow/SetupHeader";
 import { Card, btnPrimary, btnSecondary } from "@/components/ui/kit";
 import { getCondition } from "@/data/conditions";
-import { RED_FLAGS, STROKE_RED_FLAGS } from "@/lib/safety";
+import { RED_FLAGS, SCAPULAR_RED_FLAGS, STROKE_RED_FLAGS } from "@/lib/safety";
 
 /** Setup, before the pain step: stops anyone who needs a clinician before exercise. */
 export function ScreenStep({ conditionSlug, areaSlug, adding }: { conditionSlug: string; areaSlug: string; adding: boolean }) {
   const router = useRouter();
   const [ticked, setTicked] = useState<Set<number>>(new Set());
-  const stroke = getCondition(conditionSlug)?.programme === "stroke";
-  const flags = stroke ? STROKE_RED_FLAGS : RED_FLAGS;
+  const programme = getCondition(conditionSlug)?.programme;
+  const stroke = programme === "stroke";
+  const flags = stroke ? STROKE_RED_FLAGS : programme === "scapular" ? SCAPULAR_RED_FLAGS : RED_FLAGS;
   const flagged = ticked.size > 0;
   const q = `?c=${conditionSlug}${adding ? "&add=1" : ""}`;
 

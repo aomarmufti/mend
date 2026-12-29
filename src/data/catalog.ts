@@ -27,6 +27,14 @@ import {
   type StrokeExercise,
   REST_EVERY,
 } from "@/data/strokeExercises";
+import {
+  SCAPULAR_PROVENANCE,
+  SCAPULAR_STOP_NOTE,
+  scapularCoach,
+  scapularExercises,
+  type ScapularExercise,
+} from "@/data/scapularExercises";
+import type { SidePref } from "@/lib/prefs";
 import { getArea, getCondition, type Condition } from "@/data/conditions";
 
 /** How the user does this exercise in the app. */
@@ -39,14 +47,36 @@ export type Posture = "standing" | "sitting" | "lying";
 export type ManualDose =
   | { kind: "hold"; holdSec: number; sets: number }
   /** `sets` of `reps`; `block` reps are ticked off per tap, for doses too long to tap one by one. */
-  | { kind: "reps"; reps: number; holdSec?: number; sets?: number; block?: number };
+  | { kind: "reps"; reps: number; holdSec?: number; sets?: number; block?: number; auto?: AutoReps };
+
+/** Held reps that run on by themselves, for positions where nobody can reach the phone. */
+export interface AutoReps {
+  /** Seconds between one hold and the next. */
+  relaxSec: number;
+  /** Spoken at the start and the end of each hold. */
+  go: string;
+  release: string;
+}
+
+export interface OneSided {
+  /** Which saved side it uses. Kept apart so one person's plan can't change another's. */
+  pref: SidePref;
+  /** Someone else is helping, and in the picture. */
+  helper: boolean;
+  /** For plans done in two parts of the day. */
+  slot?: SessionSlot;
+  part: "arm" | "leg";
+  tips: string[];
+  stop: string;
+  minutes?: number;
+}
 
 export interface CatalogExercise {
   slug: string;
   name: string;
   /** Present for programme exercises. */
   stage: Stage | null;
-  source: "pfps" | "filmed" | "stroke";
+  source: "pfps" | "filmed" | "stroke" | "scapular";
   dosage: string;
   /** "Hold 15 seconds, 3 times" — the dose as a sentence. */
   doseLine: string;
@@ -64,8 +94,8 @@ export interface CatalogExercise {
   manual: ManualDose;
   /** Why there is no camera check, where there is none. */
   noCameraReason: string | null;
-  /** Done with a helper, on the weak side. Text has {side} / {other} until `forSide` fills it. */
-  assisted?: { slot: SessionSlot; part: "arm" | "leg"; tips: string[]; stop: string; minutes: number };
+  /** About one side of the body. Text has {side} / {other} until `forSide` fills it. */
+  oneSided?: OneSided;
   /** Set once the dose has been adjusted for this person (src/lib/useDose.ts). */
   dose?: DoseInfo;
 }
@@ -129,7 +159,11 @@ export function doseLine(manual: ManualDose, coach: HoldExerciseConfig | null): 
     const sec = Math.round((coach.hold?.minHoldMs ?? 15_000) / 1000);
     return `Hold ${sec} seconds, ${coach.targetReps} times`;
   }
-  if (manual.kind === "reps" && manual.sets) return `${manual.reps} reps × ${manual.sets} sets, assisted`;
+  if (manual.kind === "reps" && manual.sets) {
+    const helped = coach ? !coach.solo : manual.block === REST_EVERY && !manual.holdSec;
+    const each = manual.holdSec ? `, hold each ${manual.holdSec} seconds` : helped ? ", assisted" : "";
+    return `${manual.reps} reps × ${manual.sets} sets${each}`;
+  }
   if (coach) return `${coach.targetReps} reps`;
   if (manual.kind === "hold") return `Hold ${manual.holdSec} seconds, ${manual.sets} times`;
   return manual.holdSec
@@ -223,7 +257,32 @@ function fromStroke(e: StrokeExercise): CatalogExercise {
     setup: e.setup,
     manual,
     noCameraReason: e.noCameraReason ?? null,
-    assisted: { slot: e.slot, part: e.part, tips: e.tips, stop: STROKE_STOP_NOTE, minutes: strokeMinutes(e) },
+    oneSided: { pref: "weakSide", helper: true, slot: e.slot, part: e.part, tips: e.tips, stop: STROKE_STOP_NOTE, minutes: strokeMinutes(e) },
+  };
+}
+
+function fromScapular(e: ScapularExercise): CatalogExercise {
+  const coach = scapularCoach(e);
+  return {
+    slug: e.slug,
+    name: e.name,
+    stage: null,
+    source: "scapular",
+    dosage: e.dosage,
+    doseLine: doseLine(e.manual, coach),
+    steps: e.steps,
+    cues: e.cues,
+    mode: coach ? "camera" : "timer",
+    coach,
+    calibration: coach ? "protocol" : null,
+    provenance: coach ? SCAPULAR_PROVENANCE : null,
+    reference: null,
+    framing: e.framing,
+    posture: e.posture,
+    setup: e.setup,
+    manual: e.manual,
+    noCameraReason: e.noCameraReason ?? null,
+    oneSided: { pref: "shoulderSide", helper: false, part: "arm", tips: e.tips, stop: SCAPULAR_STOP_NOTE },
   };
 }
 
@@ -231,19 +290,20 @@ export const catalog: CatalogExercise[] = [
   ...exercises.map(fromProgramme),
   ...mobilityExercises.map(fromMobility),
   ...strokeExercises.map(fromStroke),
+  ...scapularExercises.map(fromScapular),
 ];
 
-/** An assisted exercise written out for this person's weak side. Others come back unchanged. */
+/** A one-sided exercise written out for this person's side. Others come back unchanged. */
 export function forSide(e: CatalogExercise, side: "left" | "right" | null): CatalogExercise {
-  if (!e.assisted) return e;
-  const f = (t: string) => fillSide(t, side);
+  if (!e.oneSided) return e;
+  const f = (t: string) => fillSide(t, side, e.oneSided!.helper ? "weaker" : "affected");
   return {
     ...e,
     steps: e.steps.map(f),
     cues: e.cues.map(f),
     setup: f(e.setup),
     coach: e.coach && { ...e.coach, setupHint: f(e.coach.setupHint) },
-    assisted: { ...e.assisted, tips: e.assisted.tips.map(f) },
+    oneSided: { ...e.oneSided, tips: e.oneSided.tips.map(f) },
   };
 }
 
@@ -268,6 +328,8 @@ export interface PlanShape {
   stages: { stage: Stage; exercises: CatalogExercise[] }[];
   /** Filmed stretches offered under this condition. */
   stretches: CatalogExercise[];
+  /** A sourced programme that is one flat list, done daily. */
+  daily: CatalogExercise[];
   /** Sessions done at different times of day. Empty when there is one session a day. */
   sessions: { slot: SessionSlot; label: string; exercises: CatalogExercise[] }[];
 }
@@ -281,7 +343,7 @@ export function planFor(conditionSlug: string): PlanShape | null {
     .filter(Boolean);
   const staged = condition.programme === "pfps";
   const parts = condition.programme === "stroke" ? (condition.parts ?? []) : [];
-  const assisted = catalog.filter((e) => e.assisted && parts.includes(e.assisted.part));
+  const assisted = catalog.filter((e) => e.oneSided && e.source === "stroke" && parts.includes(e.oneSided.part));
   return {
     condition,
     areaLabel: condition.planLabel ?? area?.label ?? condition.name,
@@ -293,8 +355,9 @@ export function planFor(conditionSlug: string): PlanShape | null {
         }))
       : [],
     stretches,
+    daily: condition.programme === "scapular" ? catalog.filter((e) => e.source === "scapular") : [],
     sessions: (["morning", "night"] as const)
-      .map((slot) => ({ slot, label: SLOT_LABEL[slot], exercises: assisted.filter((e) => e.assisted!.slot === slot) }))
+      .map((slot) => ({ slot, label: SLOT_LABEL[slot], exercises: assisted.filter((e) => e.oneSided!.slot === slot) }))
       .filter((s) => s.exercises.length > 0),
   };
 }
@@ -308,12 +371,12 @@ export function conditionIsReady(c: Condition): boolean {
 export function sessionFor(plan: PlanShape, stage: Stage): CatalogExercise[] {
   if (plan.staged) return plan.stages.find((s) => s.stage === stage)?.exercises ?? [];
   if (plan.sessions.length) return plan.sessions.flatMap((s) => s.exercises);
-  return plan.stretches;
+  return plan.daily.length ? plan.daily : plan.stretches;
 }
 
 /** Rough minutes, for "about 9 minutes". Three a piece covers setup and rest. */
 export function sessionMinutes(list: CatalogExercise[]): number {
-  return Math.max(3, list.reduce((n, e) => n + (e.assisted?.minutes ?? 3), 0));
+  return Math.max(3, list.reduce((n, e) => n + (e.oneSided?.minutes ?? 3), 0));
 }
 
 export function areaLowerLabel(label: string): string {

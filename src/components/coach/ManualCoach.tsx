@@ -13,6 +13,8 @@ import type { CoachResult } from "@/components/coach/HoldCoach";
 /** Shortest timed hold that still counts when stopped early, matching the camera coach. */
 const MIN_PARTIAL_SEC = 5;
 
+const LEAD_IN_MS = 6_000;
+
 /**
  * Doing an exercise without the camera: a hold timer, or a rep counter.
  *
@@ -41,6 +43,10 @@ export function ManualCoach({
   const target = dose.kind === "hold" ? dose.sets : (dose.reps * doseSets) / block;
   const unit = dose.kind === "hold" ? "Set" : "Rep";
   const timed = holdSec > 0;
+  const perSet = target / doseSets;
+  // Hands-free: each hold starts by itself, up to the end of the set.
+  const auto = dose.kind === "reps" ? dose.auto : undefined;
+  const [nextAt, setNextAt] = useState<number | null>(null);
 
   const [sets, setSets] = useState<SetDetail[]>([]);
   const [runningSince, setRunningSince] = useState<number | null>(null);
@@ -76,14 +82,62 @@ export function ManualCoach({
       if (el >= holdSec) {
         window.clearInterval(id);
         bank(holdSec, false);
-        speak(countRef.current + 1 >= target ? "Done. That's all of them." : "Done. Rest, then go again.");
-      } else if (left <= 3 && left > 0 && spokenRef.current !== left) {
+        const n = countRef.current + 1;
+        const endOfSet = n % perSet === 0;
+        if (auto && n < target && !endOfSet) setNextAt(t + auto.relaxSec * 1000);
+        if (!auto) speak(n >= target ? "Done. That's all of them." : "Done. Rest, then go again.");
+        else if (n >= target) speak(`${auto.release}. That's all of them.`);
+        else if (endOfSet) speak(`${auto.release}. That's set ${n / perSet} done. Have a rest.`);
+        else speak(`${((n - 1) % perSet) + 1}. ${auto.release}.`);
+      } else if (holdSec > 2 && left <= 3 && left > 0 && spokenRef.current !== left) {
         spokenRef.current = left;
         speak(String(left));
       }
     }, 100);
     return () => window.clearInterval(id);
-  }, [runningSince, timed, holdSec, target]);
+  }, [runningSince, timed, holdSec, target, perSet, auto]);
+
+  useEffect(() => {
+    if (nextAt === null || !auto) return;
+    const id = window.setTimeout(() => {
+      setNextAt(null);
+      setNow(Date.now());
+      setRunningSince(Date.now());
+      speak(auto.go);
+    }, Math.max(0, nextAt - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [nextAt, auto]);
+
+  // A phone that goes to sleep part-way stops counting, and nobody is touching it.
+  const handsFree = !!auto && (runningSince !== null || nextAt !== null);
+  useEffect(() => {
+    if (!handsFree) return;
+    let lock: WakeLockSentinel | null = null;
+    let over = false;
+    navigator.wakeLock
+      ?.request("screen")
+      .then((l) => {
+        if (over) void l.release();
+        else lock = l;
+      })
+      .catch(() => {});
+    return () => {
+      over = true;
+      void lock?.release();
+    };
+  }, [handsFree]);
+
+  const start = () => {
+    tone(660, 120);
+    if (auto) {
+      // Time to put the phone down and get into place.
+      speak("Get into position.");
+      setNextAt(Date.now() + LEAD_IN_MS);
+    } else {
+      setNow(Date.now());
+      setRunningSince(Date.now());
+    }
+  };
 
   const finish = () => {
     stopSpeaking();
@@ -91,12 +145,11 @@ export function ManualCoach({
     const best = Math.max(0, ...sets.map((s) => s.heldMs));
     const reps = sets.length * block;
     // One entry per set, so it reads the same as a set the camera counted.
-    const perSet = target / doseSets;
     const details: SetDetail[] =
-      block === 1
+      doseSets === 1
         ? sets
         : Array.from({ length: Math.ceil(sets.length / perSet) }, (_, i) => ({
-            heldMs: 0,
+            heldMs: best,
             form: null,
             partial: sets.length < (i + 1) * perSet || undefined,
           }));
@@ -105,7 +158,7 @@ export function ManualCoach({
       exerciseSlug: exercise.slug,
       exerciseName: exercise.name,
       reps,
-      sets: dose.kind === "hold" ? sets.length : Math.max(1, block === 1 ? 1 : details.length),
+      sets: dose.kind === "hold" ? sets.length : doseSets === 1 ? 1 : Math.max(1, details.length),
       durationMs,
       avgScore: null,
       selfReported: true,
@@ -138,15 +191,15 @@ export function ManualCoach({
           </button>
           <span className="font-sans text-sm font-extrabold">{exercise.name}</span>
           <span className="font-sans text-xs font-bold text-ink/50">
-            {block === 1
+            {doseSets === 1
               ? `${unit} ${Math.min(sets.length + 1, target)} of ${target}`
-              : `Set ${Math.min(doseSets, Math.floor(sets.length / (target / doseSets)) + 1)} of ${doseSets}`}
+              : `Set ${Math.min(doseSets, Math.floor(sets.length / perSet) + 1)} of ${doseSets}`}
           </span>
         </div>
 
-        {exercise.assisted && (
+        {exercise.oneSided && (
           <p className="mt-4 rounded-2xl bg-amber-soft px-3.5 py-3 font-sans text-xs leading-relaxed font-semibold text-ink/80">
-            {exercise.assisted.stop}
+            {exercise.oneSided.stop}
           </p>
         )}
 
@@ -157,12 +210,20 @@ export function ManualCoach({
           <p className="mt-4 text-center font-sans text-sm text-ink/60">
             {complete
               ? "All done. Save when you're ready."
+              : nextAt !== null
+                ? sets.length % perSet === 0
+                  ? "Get into position. It starts by itself."
+                  : `${auto?.release}, ready for the next one.`
               : runningSince !== null
                 ? exercise.cues[0]
+                : auto
+                  ? sets.length > 0 && sets.length % perSet === 0
+                    ? "That's a set. Have a rest, then start the next one."
+                    : `It counts all ${perSet} out loud, so you can put the phone down.`
                 : timed
                   ? `Get into position, then start the ${holdSec} second ${dose.kind === "hold" ? "hold" : "rep"}.`
                   : block > 1
-                    ? sets.length > 0 && sets.length % (target / doseSets) === 0
+                    ? sets.length > 0 && sets.length % perSet === 0
                       ? "That's a set. Have a longer rest before the next one."
                       : sets.length > 0
                         ? `Rest, then do the next ${block}. ${exercise.cues[0]}`
@@ -184,9 +245,23 @@ export function ManualCoach({
 
         {!complete &&
           (timed ? (
-            runningSince === null ? (
-              <button type="button" onClick={() => { setNow(Date.now()); setRunningSince(Date.now()); tone(660, 120); }} className={btnPrimary}>
-                Start {dose.kind === "hold" ? "hold" : "rep"} {sets.length + 1}
+            handsFree ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setNextAt(null);
+                  setRunningSince(null);
+                  stopSpeaking();
+                }}
+                className={btnSecondary}
+              >
+                Pause
+              </button>
+            ) : runningSince === null ? (
+              <button type="button" onClick={start} className={btnPrimary}>
+                {auto
+                  ? `${sets.length % perSet === 0 ? "Start" : "Carry on with"} set ${Math.floor(sets.length / perSet) + 1}`
+                  : `Start ${dose.kind === "hold" ? "hold" : "rep"} ${sets.length + 1}`}
               </button>
             ) : (
               <button
@@ -206,7 +281,7 @@ export function ManualCoach({
         <button
           type="button"
           onClick={finish}
-          disabled={runningSince !== null}
+          disabled={runningSince !== null || nextAt !== null}
           className={`${complete ? btnPrimary : "mt-3 w-full font-sans text-xs font-bold text-ink/55"} disabled:opacity-40`}
         >
           {complete ? (onFinish ? "Save and continue" : "Save") : sets.length > 0 ? "Finish and save" : "Skip"}

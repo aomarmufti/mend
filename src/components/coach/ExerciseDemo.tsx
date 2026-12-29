@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FOREARM_DEMO, getDemo, skeleton, stillTime, type Demo, type Skeleton, type SupportPoint, type Vec } from "@/components/coach/exerciseDemos";
+import { frontArm, frontAt, frontStill, getFrontDemo, type FrontDemo } from "@/components/coach/frontDemos";
+import { BAND_ANCHOR, FOREARM_DEMO, getDemo, skeleton, stillTime, type Demo, type Skeleton, type SupportPoint, type Vec } from "@/components/coach/exerciseDemos";
 
 /**
  * An animated demonstration of what an exercise should look like, for the
@@ -38,7 +39,75 @@ function Held({ demo, s }: { demo: Demo; s: Skeleton }) {
   if (demo.held === "glass") return <path d={`M${x - 1} ${y - 9}h9l-1.5 13h-6z`} className="fill-white stroke-ink/40" strokeWidth="1.5" />;
   if (demo.held === "cloth") return <rect x={x - 8} y={y + 0.5} width="22" height="4" rx="2" className="fill-amber/60" />;
   if (demo.held === "ball") return <circle cx={s.nearAnkle[0]} cy={s.nearAnkle[1] + 13} r="9" className="fill-amber/40 stroke-amber" strokeWidth="1.5" />;
+  if (demo.held === "band") return <line {...seg(s.hand, BAND_ANCHOR)} className="stroke-amber" strokeWidth="3" strokeLinecap="round" />;
   return null;
+}
+
+const flipX = ([x, y]: Vec): Vec => [240 - x, y];
+
+function BothArms({ kind, k }: { kind: FrontDemo["kind"]; k: number }) {
+  const arm = frontArm(kind, k);
+  return [arm, { shoulder: flipX(arm.shoulder), elbow: flipX(arm.elbow), hand: flipX(arm.hand) }].map((a, i) => (
+    <g key={i}>
+      <line {...seg(a.shoulder, a.elbow)} className="stroke-moss" strokeWidth="7" strokeLinecap="round" />
+      <line {...seg(a.elbow, a.hand)} className="stroke-moss" strokeWidth="7" strokeLinecap="round" />
+      <circle cx={a.shoulder[0]} cy={a.shoulder[1]} r="5" className="fill-pine" />
+      <circle cx={a.hand[0]} cy={a.hand[1]} r="4.5" className="fill-pine" />
+    </g>
+  ));
+}
+
+/** The figures that need both arms: from the front, from behind, or from above. */
+function FrontFigure({ kind, k }: { kind: FrontDemo["kind"]; k: number }) {
+  if (kind === "squeeze") {
+    const [sx, sy] = frontArm(kind, k).shoulder;
+    // Each blade slides in towards the spine and down.
+    const blade = `translate(${(-8 * k).toFixed(2)} ${(5 * k).toFixed(2)})`;
+    return (
+      <>
+        <circle cx="120" cy="30" r="15" className="fill-ink/25" />
+        <path d={`M112 44v8L${240 - sx} ${sy}L92 150h56L${sx} ${sy}L128 52v-8Z`} className="fill-ink/10 stroke-ink/25" strokeWidth="3" strokeLinejoin="round" />
+        <line x1="120" y1="58" x2="120" y2="146" className="stroke-ink/20" strokeWidth="3" strokeDasharray="2 5" strokeLinecap="round" />
+        <BothArms kind={kind} k={k} />
+        {[undefined, "translate(240 0) scale(-1 1)"].map((side, i) => (
+          <g key={i} transform={side}>
+            <path d="M133 70L149 68L139 101Z" transform={blade} className="fill-amber/50 stroke-amber" strokeWidth="2.5" strokeLinejoin="round" />
+            <path d="M152 112h-14m5-5l-5 5l5 5" opacity={k} className="fill-none stroke-amber" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+        ))}
+      </>
+    );
+  }
+  if (kind === "slide") {
+    return (
+      <>
+        <rect x="40" y="4" width="160" height="160" className="fill-mist/40" />
+        <line x1="10" y1="164" x2="230" y2="164" className="stroke-mist" strokeWidth="3" strokeLinecap="round" />
+        <path d="M112 118L110 162M128 118L130 162" className="stroke-ink/25" strokeWidth="7" strokeLinecap="round" />
+        <path d="M103 74H137L129 118H111Z" className="fill-ink/15 stroke-ink/25" strokeWidth="4" strokeLinejoin="round" />
+        <circle cx="120" cy="54" r="11" className="fill-ink/25" />
+        <BothArms kind={kind} k={k} />
+      </>
+    );
+  }
+  // Face down on a mat seen from above, with the lift itself shown end-on underneath.
+  const lift = 13 * k;
+  const out = kind === "proneY" ? 34 : 50;
+  return (
+    <>
+      <rect x="62" y="8" width="116" height="104" rx="6" className="fill-mist/40 stroke-mist" strokeWidth="2" />
+      <path d="M114 98L112 110M126 98L128 110" className="stroke-ink/25" strokeWidth="7" strokeLinecap="round" />
+      <path d="M105 62H135L128 98H112Z" className="fill-ink/15 stroke-ink/25" strokeWidth="4" strokeLinejoin="round" />
+      <circle cx="120" cy="44" r="10" className="fill-ink/30" />
+      <BothArms kind={kind} k={k} />
+      <line x1="62" y1="147" x2="178" y2="147" className="stroke-mist" strokeWidth="3" strokeLinecap="round" />
+      <ellipse cx="120" cy="137" rx="19" ry="8" className="fill-ink/15 stroke-ink/25" strokeWidth="2.5" />
+      <circle cx="120" cy="136" r="7" className="fill-ink/30" />
+      {[1, -1].map((d) => (
+        <line key={d} x1={120 + 19 * d} y1="137" x2={120 + (19 + out * 0.75) * d} y2={142 - lift} className="stroke-moss" strokeWidth="5" strokeLinecap="round" />
+      ))}
+    </>
+  );
 }
 
 function Figure({ demo, s }: { demo: Demo; s: Skeleton }) {
@@ -169,18 +238,20 @@ export function ExerciseDemo({
   mirror?: boolean;
 }) {
   const demo = getDemo(slug);
+  const front = getFrontDemo(slug);
   const forearm = slug === FOREARM_DEMO;
+  const still = demo ? stillTime(demo) : front ? frontStill(front) : 0;
   // Start on the target position, so the server render, and anyone who prefers
   // reduced motion, sees the position the exercise is about rather than a
   // neutral rest pose.
-  const [ms, setMs] = useState(() => (demo ? stillTime(demo) : 0));
+  const [ms, setMs] = useState(still);
   const raf = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!demo && !forearm) return;
+    if (!demo && !front && !forearm) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (reduced) return;
-    const start = performance.now() - (demo ? stillTime(demo) - 600 : 0);
+    const start = performance.now() - Math.max(0, still - 600);
     const tick = () => {
       setMs(performance.now() - start);
       raf.current = requestAnimationFrame(tick);
@@ -189,14 +260,15 @@ export function ExerciseDemo({
     return () => {
       if (raf.current) cancelAnimationFrame(raf.current);
     };
-  }, [demo, forearm]);
+  }, [demo, front, forearm, still]);
 
-  if (!demo && !forearm) return null;
+  if (!demo && !front && !forearm) return null;
+  const f = front ? frontAt(front, ms) : null;
   const s = demo ? skeleton(demo, ms) : null;
-  const title = demo ? demo.title : "Forearm turning with a spoon";
-  const view = demo ? demo.view : "From above";
+  const title = demo ? demo.title : front ? front.title : "Forearm turning with a spoon";
+  const view = demo ? demo.view : front ? front.view : "From above";
   const turn = (((ms % TURN_MS) + TURN_MS) % TURN_MS) / TURN_MS;
-  const label = s ? s.label : turn < 0.25 || turn > 0.9 ? "Palm up" : turn < 0.5 ? "With help, turn the palm down" : turn < 0.6 ? "Palm down" : "With help, turn the palm up";
+  const label = s ? s.label : f ? f.label : turn < 0.25 || turn > 0.9 ? "Palm up" : turn < 0.5 ? "With help, turn the palm down" : turn < 0.6 ? "Palm down" : "With help, turn the palm up";
   const helped = forearm || !!demo?.support;
   // From above, left and right swap top to bottom. Side-on, they swap end to end.
   const flip = !mirror ? undefined : forearm || demo?.above ? "translate(0 180) scale(1 -1)" : "translate(240 0) scale(-1 1)";
@@ -218,6 +290,8 @@ export function ExerciseDemo({
                 ))}
                 <Figure demo={demo} s={s} />
               </>
+            ) : front && f ? (
+              <FrontFigure kind={front.kind} k={f.k} />
             ) : (
               <ForearmFigure ms={ms} />
             )}

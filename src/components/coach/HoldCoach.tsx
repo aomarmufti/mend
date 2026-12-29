@@ -49,7 +49,7 @@ export type Posture = "standing" | "sitting" | "lying";
 import { ReferenceLoop, type ReferenceClip } from "@/components/coach/ReferenceLoop";
 import { ExerciseDemo } from "@/components/coach/ExerciseDemo";
 import type { MoveNetDetector } from "@/components/coach/movenet";
-import { getDemo } from "@/components/coach/exerciseDemos";
+import { hasDemo } from "@/components/coach/exerciseDemos";
 import { logExercise, type SetDetail } from "@/lib/exerciseLog";
 
 import { readActiveConditionSlug } from "@/lib/activeCondition";
@@ -141,6 +141,8 @@ export interface HoldExerciseConfig {
   rep?: Partial<RepConfig>;
   /** Shown once, before calibration — how to position the camera. */
   setupHint: string;
+  /** Done alone, on the `shoulderSide`, rather than with a helper on the `weakSide`. */
+  solo?: boolean;
   /** For assisted exercises: how many sets of `targetReps`, one after another. */
   sets?: number;
   /** Pause for a short rest after this many reps. */
@@ -428,13 +430,15 @@ export function HoldCoach({
   // Assisted exercises follow one named side of one person, with a helper in the picture.
   const movement = config.signal.kind === "assisted" ? config.signal.movement : null;
   const assisted = movement !== null;
+  const helped = assisted && !config.solo;
+  const sidePref = config.solo ? "shoulderSide" : "weakSide";
   const ready = config.ready ? { sides: false, steps: config.ready } : getReadyFor(config.slug, config.setupHint);
   const readyGateRef = useRef(true);
   const [cardOpen, setCardOpen] = useState(true);
-  const [leg, setLeg] = useState<"left" | "right">(() => (assisted ? (readPrefs().weakSide ?? "right") : "right"));
+  const [leg, setLeg] = useState<"left" | "right">(() => (assisted ? (readPrefs()[sidePref] ?? "right") : "right"));
   const legRef = useRef<"left" | "right">(leg);
   // The weak side is never assumed: until it has been said once, the card waits for it.
-  const [sideKnown, setSideKnown] = useState(() => !assisted || readPrefs().weakSide !== null);
+  const [sideKnown, setSideKnown] = useState(() => !assisted || readPrefs()[sidePref] !== null);
   const lockRef = useRef(new PatientLock(posture));
   const ownArmRef = useRef(new OwnArm());
   /** Everyone found in the latest reading, and everyone in it who isn't the patient. */
@@ -460,7 +464,7 @@ export function HoldCoach({
     setLeg(l);
     if (assisted) {
       setSideKnown(true);
-      setPrefs({ weakSide: l });
+      setPrefs({ [sidePref]: l });
       ownArmRef.current.reset();
     }
   };
@@ -1301,7 +1305,7 @@ export function HoldCoach({
               if (resting || now - lostSaidAtRef.current < 12_000) spokenUnreadableRef.current = false;
               else {
                 lostSaidAtRef.current = now;
-                VOICE.lineUp(`I've lost sight of the ${legRef.current} ${limbName}. Check it's in view, or tap the person exercising.`);
+                VOICE.lineUp(`I've lost sight of the ${legRef.current} ${limbName}. Check it's in view${helped ? ", or tap the person exercising" : ""}.`);
               }
             } else VOICE.unreadable();
           }
@@ -1453,13 +1457,13 @@ export function HoldCoach({
         const unreadable = resolved.unreadable && !inPosition && !resting;
         const message = resting
           ? assisted
-            ? `Rest. Let the ${limbName} settle, well supported. Next is rep ${repsRef.current - legBaseRef.current + 1}.`
+            ? `Rest. ${helped ? `Let the ${limbName} settle, well supported.` : "Shake your arms out."} Next is rep ${repsRef.current - legBaseRef.current + 1}.`
             : `Rest. Shake it out. Set ${repsRef.current - legBaseRef.current + 1} starts when you're ready.`
           : unreadable
             ? assisted
               ? lostRef.current
                 ? "I've lost you. Tap the person exercising."
-                : `Can't see the ${legRef.current} ${limbName}. Is the helper in the way?`
+                : `Can't see the ${legRef.current} ${limbName}. ${helped ? "Is the helper in the way?" : "Turn so it faces the camera."}`
               : "Looking for you. Make sure your whole body is in frame."
             : warn
               ? warn
@@ -1666,7 +1670,7 @@ export function HoldCoach({
         playsInline
         className={`absolute inset-0 h-full w-full -scale-x-100 ${fit === "cover" ? "object-cover" : "object-contain"}`}
       />
-      {showGuide && <SetupGuide posture={posture} captions={config.guide?.map((c) => fillSide(c, sideKnown ? leg : null))} onDone={finishGuide} />}
+      {showGuide && <SetupGuide posture={posture} captions={config.guide?.map((c) => fillSide(c, sideKnown ? leg : null, helped ? "weaker" : "affected"))} onDone={finishGuide} />}
       {cardOpen && !showGuide && (status === "lineup" || status === "tracking") && (
         <GetReadyCard
           title={legIdx === 1 ? "Switch legs" : "Get ready"}
@@ -1676,6 +1680,8 @@ export function HoldCoach({
           sided={ready.sides}
           assisted={assisted}
           sideKnown={sideKnown}
+          unknownSide={helped ? "weaker" : "affected"}
+          sideTitle={helped ? undefined : "Which shoulder blade is winging? The camera watches that arm."}
           onLeg={chooseLeg}
           cta={legIdx === 1 ? "I'm ready, start" : "I'm ready"}
           onReady={imReady}
@@ -1914,12 +1920,12 @@ export function HoldCoach({
                   </button>
                 )}
                 {/* No filmed clip: show the animated demo in the same slot. */}
-                {!reference && getDemo(config.slug) && showRef && (
+                {!reference && hasDemo(config.slug) && showRef && (
                   <button type="button" onClick={() => setShowRef(false)} aria-label="Hide the demonstration" className="w-28 text-left">
                     <ExerciseDemo slug={config.slug} compact mirror={assisted && leg === "left"} />
                   </button>
                 )}
-                {!reference && getDemo(config.slug) && !showRef && (
+                {!reference && hasDemo(config.slug) && !showRef && (
                   <button type="button" onClick={() => setShowRef(true)} className="self-start">
                     <Pill tone="glass">▶ Watch how</Pill>
                   </button>

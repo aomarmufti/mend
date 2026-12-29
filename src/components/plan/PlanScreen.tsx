@@ -7,6 +7,7 @@ import { ExerciseRow } from "@/components/plan/ExerciseRow";
 import { BodyAreaIcon } from "@/components/BodyAreaIcon";
 import { planFor, sessionMinutes } from "@/data/catalog";
 import { STROKE_SOURCE_NOTE, STROKE_STOP_NOTE } from "@/data/strokeExercises";
+import { SCAPULAR_POSTURE, SCAPULAR_SOURCE_NOTE, SCAPULAR_STOP_NOTE } from "@/data/scapularExercises";
 import { WeakSidePicker } from "@/components/exercise/WeakSidePicker";
 import { stageDescription, stageOrder } from "@/data/exercises";
 import {
@@ -155,7 +156,7 @@ export function PlanScreen() {
         </>
       ) : shape.sessions.length > 0 ? (
         <>
-          <WeakSidePicker />
+          <WeakSidePicker pref="weakSide" />
           <p className="rounded-2xl bg-amber-soft px-3.5 py-3 font-sans text-xs leading-relaxed font-semibold text-ink/80">
             {STROKE_STOP_NOTE}
           </p>
@@ -170,6 +171,30 @@ export function PlanScreen() {
               ))}
             </div>
           ))}
+        </>
+      ) : shape.daily.length > 0 ? (
+        <>
+          <WeakSidePicker pref="shoulderSide" />
+          <p className="rounded-2xl bg-amber-soft px-3.5 py-3 font-sans text-xs leading-relaxed font-semibold text-ink/80">
+            {SCAPULAR_STOP_NOTE}
+          </p>
+          <div className="flex flex-col gap-2 pt-1">
+            <div className="flex items-center justify-between">
+              <p className={eyebrow}>Every day</p>
+              <span className="font-sans text-xs text-ink/55">about {sessionMinutes(shape.daily)} min</span>
+            </div>
+            {active.session.map((e) => (
+              <ExerciseRow key={e.slug} exercise={e} done={done.has(e.slug)} locked={locked(e.slug)} />
+            ))}
+          </div>
+          <Card>
+            <p className="font-sans text-sm font-extrabold">Posture through the day</p>
+            <ul className="mt-1 space-y-0.5 font-sans text-xs leading-relaxed text-ink/60">
+              {SCAPULAR_POSTURE.map((p) => (
+                <li key={p}>• {p}</li>
+              ))}
+            </ul>
+          </Card>
         </>
       ) : (
         <Card>
@@ -248,7 +273,9 @@ export function PlanScreen() {
         <p>
           {shape.sessions.length > 0
             ? STROKE_SOURCE_NOTE
-            : "Programme from NHS Lanarkshire PFPS guidance. Confirm against the source before clinical use."}
+            : shape.daily.length > 0
+              ? SCAPULAR_SOURCE_NOTE
+              : "Programme from NHS Lanarkshire PFPS guidance. Confirm against the source before clinical use."}
         </p>
       </div>
     </div>

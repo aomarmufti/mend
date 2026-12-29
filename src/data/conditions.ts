@@ -4,13 +4,14 @@
  * A condition's `programme` is the id of a sourced exercise programme, or null
  * where no programme has been transcribed from a clinical source yet. The
  * PFPS programme (NHS Lanarkshire) and the stroke exercises (a physio's home
- * exercise sheet, see strokeExercises.ts) are sourced; the rest carry a real
+ * exercise sheet, see strokeExercises.ts) and the scapular winging sheet
+ * (scapularExercises.ts) are sourced; the rest carry a real
  * condition name and description so the flow is complete, but deliberately
  * prescribe nothing. Inventing sets, reps and progressions for a rehab
  * protocol is not something to do from memory.
  */
 
-export type ProgrammeId = "pfps" | "stroke";
+export type ProgrammeId = "pfps" | "stroke" | "scapular";
 
 export interface BodyArea {
   slug: string;
@@ -35,7 +36,7 @@ export const bodyAreas: BodyArea[] = [
   { slug: "knee", label: "Knee", blurb: "Kneecap pain, ligament and cartilage injury, wear." },
   { slug: "hip", label: "Hip", blurb: "Outer hip pain, joint stiffness, groin pain." },
   { slug: "foot", label: "Ankle & foot", blurb: "Heel pain, Achilles trouble, sprains." },
-  { slug: "shoulder", label: "Shoulder", blurb: "Overhead pain, stiffness, cuff injury." },
+  { slug: "shoulder", label: "Shoulder", blurb: "Overhead pain, stiffness, winging shoulder blade." },
   { slug: "elbow", label: "Elbow & wrist", blurb: "Gripping pain, tendon overload, nerve symptoms." },
   { slug: "back", label: "Back", blurb: "Low back pain, disc-related pain, sciatica." },
   { slug: "stroke", label: "Stroke recovery", blurb: "Weakness on one side: arm, leg or both, with a helper." },
@@ -160,6 +161,15 @@ export const conditions: Condition[] = [
     summary:
       "Progressive loss of shoulder movement in every direction, moving through painful, stiff and thawing phases.",
     programme: null,
+  },
+  {
+    slug: "scapular-winging",
+    areaSlug: "shoulder",
+    name: "Scapular winging",
+    alsoKnownAs: "Winged shoulder blade",
+    summary:
+      "The shoulder blade sticks out from the ribs, usually because the muscles that hold it flat are weak or not working together. Sometimes a nerve is involved.",
+    programme: "scapular",
   },
 
   // Elbow & wrist
