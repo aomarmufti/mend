@@ -34,6 +34,16 @@ export const STROKE_RED_FLAGS: string[] = [
   "There is no one with you who can help. Every exercise here needs a helper.",
 ];
 
+/** Before exercises for a winging shoulder blade. Draft, as everything in this file is. */
+export const SCAPULAR_RED_FLAGS: string[] = [
+  "The winging came on suddenly, or after an injury, an operation or an illness, and no clinician has looked at it yet.",
+  "The arm is getting weaker, or you have new numbness or pins and needles in the arm or hand.",
+  "The shoulder is hot, red or swollen, or looks out of place.",
+  "Chest pain, or unusual breathlessness.",
+  "You have constant pain that wakes you at night and keeps getting worse, or you have lost weight without trying.",
+  "Your physio or doctor has told you not to do these exercises.",
+];
+
 /** A pain score this high during a session means stop for today. */
 export const STOP_PAIN = 7;
 

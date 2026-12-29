@@ -36,10 +36,10 @@ t('seven have the camera coach; forearm turning says why it does not', () => {
   assert.ok(none[0].noCameraReason);
 });
 t('text is filled in for either side, or neither, with nothing left over', () => {
-  for (const e of catalog.filter((x) => x.assisted)) {
+  for (const e of catalog.filter((x) => x.source === 'stroke')) {
     for (const side of ['left', 'right', null]) {
       const f = forSide(e, side);
-      const text = [...f.steps, ...f.cues, f.setup, ...f.assisted.tips, ...(e.coach?.ready ?? []).map((r) => fillSide(r, side)), ...(e.coach?.guide ?? []).map((r) => fillSide(r, side))].join(' ');
+      const text = [...f.steps, ...f.cues, f.setup, ...f.oneSided.tips, ...(e.coach?.ready ?? []).map((r) => fillSide(r, side)), ...(e.coach?.guide ?? []).map((r) => fillSide(r, side))].join(' ');
       assert.ok(!/[{}]/.test(text), text);
       if (side) assert.ok(text.includes(side));
     }
@@ -48,7 +48,7 @@ t('text is filled in for either side, or neither, with nothing left over', () =>
 });
 t('other plans are untouched', () => {
   assert.equal(planFor('patellofemoral-pain-syndrome')?.sessions.length ?? 0, 0);
-  const plain = catalog.find((e) => !e.assisted);
+  const plain = catalog.find((e) => !e.oneSided);
   assert.equal(forSide(plain, 'left'), plain);
 });
 console.log(`${n} stroke-plan checks pass`);

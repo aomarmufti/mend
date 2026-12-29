@@ -46,6 +46,17 @@ export const DOSE_LIMITS: Record<string, DoseLimits> = {
   "single-leg-squat": { count: { min: 5, max: 15, step: 2 }, source: "5–15 a day" },
   "forward-lunge": { count: { min: 5, max: 15, step: 2 }, source: "5–15 a day" },
 
+  // Scapular winging sheet. Prone Y and T raises are a flat 10, so they are not here.
+  "scapular-wall-push-up": { count: { min: 10, max: 15, step: 1 }, source: "10–15 reps" },
+  "scapular-wall-slide": { count: { min: 10, max: 15, step: 1 }, source: "10–15 reps" },
+  "scapular-band-row": { count: { min: 10, max: 15, step: 1 }, source: "10–15 reps" },
+  "scapular-retraction": { count: { min: 10, max: 15, step: 1 }, source: "10–15 reps · hold 5s" },
+  "scapular-chest-stretch": {
+    count: { min: 2, max: 3, step: 1 },
+    holdSec: { min: 20, max: 30, step: 5 },
+    source: "Hold 20–30s, 2–3 times daily",
+  },
+
   // Filmed stretches
   "active-knee-extension-stretch": { holdSec: { min: 15, max: 30, step: 5 }, source: "Hold 15–30s" },
   "prom-hip-flexion": { holdSec: { min: 15, max: 30, step: 5 }, source: "Hold 15–30s" },

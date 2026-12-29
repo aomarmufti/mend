@@ -180,7 +180,7 @@ export function TodayScreen() {
                 : `${usable.length - remaining.length} of ${usable.length} done, each with your helper`}
             </p>
             {active.shape.sessions.map((s) => {
-              const mine = usable.filter((e) => e.assisted?.slot === s.slot);
+              const mine = usable.filter((e) => e.oneSided?.slot === s.slot);
               const left = mine.filter((e) => !done.has(e.slug));
               if (mine.length === 0) return null;
               return (

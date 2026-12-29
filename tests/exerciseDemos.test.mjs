@@ -3,6 +3,7 @@
 // every moment of the loop, planted feet stay on the ground, and every exercise
 // in the catalog has something to show when there is no filmed clip.
 import { demos, getDemo, hasDemo, skeleton, loopLength, THIGH, SHIN, TORSO } from '../src/components/coach/exerciseDemos.ts';
+import { frontDemos, frontArm, frontAt } from '../src/components/coach/frontDemos.ts';
 import { catalog } from '../src/data/catalog.ts';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -32,6 +33,19 @@ for (const d of demos) {
   const a = skeleton(d, 0), b = skeleton(d, len - 1);
   check(dist(a.hip, b.hip) < 1 && dist(a.nearAnkle, b.nearAnkle) < 1, `${d.slug}: loop does not close`);
   console.log(`PASS  ${d.slug.padEnd(32)} ${len}ms loop, bones steady, in frame`);
+}
+
+// The both-arms figures: arms stay in frame and joined up, and the loop closes.
+for (const d of frontDemos) {
+  const len = d.frames.at(-1).at;
+  for (let t = 0; t < len; t += 25) {
+    const { k, label } = frontAt(d, t);
+    const a = frontArm(d.kind, k);
+    check(k >= 0 && k <= 1 && !!label, `${d.slug} t=${t} bad frame`);
+    for (const p of Object.values(a)) check(p[0] > 120 && p[0] < 236 && p[1] > 4 && p[1] < 165, `${d.slug} t=${t} arm out of frame ${p}`);
+  }
+  check(Math.abs(frontAt(d, 0).k - frontAt(d, len - 1).k) < 0.01, `${d.slug}: loop does not close`);
+  console.log(`PASS  ${d.slug}`);
 }
 
 // Every exercise needs either a filmed clip or a demo.

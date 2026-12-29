@@ -80,7 +80,13 @@ export function withDose(
   const manual: ManualDose =
     e.manual.kind === "hold"
       ? { kind: "hold", holdSec: man.holdSec ?? e.manual.holdSec, sets: man.count }
-      : { kind: "reps", reps: man.count, ...(man.holdSec !== null ? { holdSec: man.holdSec } : {}) };
+      : {
+          ...e.manual,
+          reps: man.count,
+          // Ticked off a set at a time, the block grows with the set.
+          ...(e.manual.block === e.manual.reps ? { block: man.count } : {}),
+          ...(man.holdSec !== null ? { holdSec: man.holdSec } : {}),
+        };
 
   return {
     ...e,

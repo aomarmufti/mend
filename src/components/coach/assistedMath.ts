@@ -1,5 +1,5 @@
 /**
- * Counting movements someone else is helping with, on one named side.
+ * Counting movements on one named side, most of them with someone else helping.
  *
  * The other signals ask "has this joint reached the angle the exercise wants?".
  * That is the wrong question for a very weak limb: how far it goes is set by
@@ -24,7 +24,10 @@ export type AssistedMovement =
   | "bridge"
   | "legOut"
   | "kneeBend"
-  | "legLower";
+  | "legLower"
+  | "wallPush"
+  | "wallSlide"
+  | "bandRow";
 
 export interface AssistedSignal {
   kind: "assisted";
@@ -58,6 +61,13 @@ export const MOVEMENTS: Record<AssistedMovement, Spec> = {
   kneeBend: { limb: "leg", direction: -1, rest: [130, 180], travel: 30, full: 65, hint: "Roll the ball in a little closer." },
   // Ankle below the hip, in torso lengths. Counted when the leg comes back up.
   legLower: { limb: "leg", direction: 1, rest: [-0.5, 0.35], travel: 0.25, full: 0.6, hint: "Lower the leg a little further, with your helper holding it." },
+  // Done alone, for a winging shoulder blade. Stronger arms, so more is asked before it counts.
+  // Elbow angle: straight at the start, closing towards the wall.
+  wallPush: { limb: "arm", direction: -1, rest: [130, 180], travel: 40, full: 75, hint: "Bend the elbows a little more, if it's comfortable." },
+  // Angle between the trunk and the upper arm, from the front: about 90 at the start, up to 150 or so.
+  wallSlide: { limb: "arm", direction: 1, rest: [40, 110], travel: 30, full: 55, hint: "Slide a little higher, if it's comfortable." },
+  // Elbow angle: arms out in front, then pulled in to the ribs.
+  bandRow: { limb: "arm", direction: -1, rest: [120, 180], travel: 45, full: 80, hint: "Pull a little further, towards your ribs." },
 };
 
 /** What comes after a counted rep: a short rest, the rest between sets, the end, or simply the next one. */
@@ -110,7 +120,9 @@ export function measure(
   const sh = P(11);
   const hip = P(23);
   switch (movement) {
-    case "elbowBend": {
+    case "elbowBend":
+    case "wallPush":
+    case "bandRow": {
       const el = P(13), wr = P(15);
       return sh && el && wr ? jointAngle(sh, el, wr) : null;
     }
@@ -118,7 +130,8 @@ export function measure(
       const wr = P(15);
       return sh && wr && torso > 0 ? Math.abs(wr.x - sh.x) / torso : null;
     }
-    case "shoulderLift": {
+    case "shoulderLift":
+    case "wallSlide": {
       const el = P(13);
       return sh && hip && el ? jointAngle(hip, sh, el) : null;
     }

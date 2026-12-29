@@ -235,10 +235,10 @@ export function strokeCoach(e: StrokeExercise): HoldExerciseConfig | null {
   };
 }
 
-/** Fill in the weak side. Capitalised when it opens the sentence. */
-export function fillSide(text: string, side: "left" | "right" | null): string {
+/** Fill in the side, or `unknown` until they have said which. Capitalised when it opens the sentence. */
+export function fillSide(text: string, side: "left" | "right" | null, unknown = "weaker"): string {
   const other = side === null ? "stronger" : side === "left" ? "right" : "left";
-  const s = text.replaceAll("{side}", side ?? "weaker").replaceAll("{other}", other);
+  const s = text.replaceAll("{side}", side ?? unknown).replaceAll("{other}", other);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 

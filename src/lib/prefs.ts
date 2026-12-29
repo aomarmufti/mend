@@ -26,9 +26,13 @@ export interface Prefs {
   look: AvatarLook;
   /** The weaker side after a stroke, or null until they have said. */
   weakSide: "left" | "right" | null;
+  /** The side with the winging shoulder blade. Separate, so setting one never changes the other. */
+  shoulderSide: "left" | "right" | null;
 }
 
-export const DEFAULT_PREFS: Prefs = { voice: true, sound: true, haptics: true, corrections: true, voiceSpeed: 1, avatar: false, look: DEFAULT_LOOK, weakSide: null };
+export type SidePref = "weakSide" | "shoulderSide";
+
+export const DEFAULT_PREFS: Prefs = { voice: true, sound: true, haptics: true, corrections: true, voiceSpeed: 1, avatar: false, look: DEFAULT_LOOK, weakSide: null, shoulderSide: null };
 
 export function readPrefs(): Prefs {
   try {
@@ -45,6 +49,7 @@ export function readPrefs(): Prefs {
       avatar: p.avatar === true,
       look: cleanLook(p.look),
       weakSide: p.weakSide === "left" || p.weakSide === "right" ? p.weakSide : null,
+      shoulderSide: p.shoulderSide === "left" || p.shoulderSide === "right" ? p.shoulderSide : null,
     };
   } catch {
     return DEFAULT_PREFS;
