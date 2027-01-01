@@ -129,6 +129,9 @@ V = {
      skills_extra='<p><b>Product</b>: Jira, user stories, acceptance criteria, UAT, UX and funnel review, C-suite/Board engagement</p>'),
  'Senior_Product_Engineer': page(['WORKIVA','CRM','DASH','VOCAB','HR'], SEEDS_TECH+"\n"+RESEARCH+"\n"+BOOK_TECH,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
+ 'Product_Manager_LegitFit': page(['DASH','VOCAB','HR','CRM','WORKIVA'], RESEARCH_SHORT+"\n"+SEEDS_PD+"\n"+BOOK_ONE,
+     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}",
+     skills_extra='<p><b>Product</b>: Jira, user stories, acceptance criteria, UAT, UX and funnel review, C-suite/Board engagement</p>'),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
@@ -136,6 +139,7 @@ GEN = [('Product Lead - owning MVP', 'Product Manager - owning MVP'), ('<span>Se
 for _k in V:
     for a,b in GEN: V[_k]=V[_k].replace(a,b)
 V['Product_Manager_Kutlerri']=V['Product_Manager_Kutlerri'].replace('owning MVP &amp; delivery of two Rshiny','owning MVP &amp; Agile delivery of two Rshiny')
+V['Product_Manager_LegitFit']=V['Product_Manager_LegitFit'].replace('owning MVP &amp; delivery of two Rshiny','owning MVP &amp; Agile delivery of two Rshiny')
 V['Senior_Product_Owner']=V['Senior_Product_Owner'].replace('owning MVP &amp; delivery of two Rshiny','owning MVP &amp; Agile delivery of two Rshiny')
 V['AI_Applications_Engineer']=V['AI_Applications_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 V['AI_Engineer_Saudi']=V['AI_Engineer_Saudi'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
