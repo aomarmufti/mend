@@ -127,6 +127,8 @@ V = {
  'Product_Manager_Kutlerri': page(['DASH','VOCAB','HR','CRM','WORKIVA'], SEEDS_PD+"\n"+RESEARCH_SHORT+"\n"+BOOK_ONE,
      tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}",
      skills_extra='<p><b>Product</b>: Jira, user stories, acceptance criteria, UAT, UX and funnel review, C-suite/Board engagement</p>'),
+ 'Senior_Product_Engineer': page(['WORKIVA','CRM','DASH','VOCAB','HR'], SEEDS_TECH+"\n"+RESEARCH+"\n"+BOOK_TECH,
+     tweak="li{margin-bottom:1px}.entry{margin-bottom:3px}h2{margin:6px 0 2px}body{padding:7mm 15mm 4mm;line-height:1.2}p{margin-bottom:1px}"),
  'Delivery_Program_Manager': page(['DASH','CRM','VOCAB','HR','WORKIVA'], RESEARCH+"\n"+SEEDS_DELIV+"\n"+BOOK_ONE,
      skills_extra='<p><b>Delivery</b>: Jira, UAT, client-facing delivery, client training, stakeholder presentations</p>'),
 }
@@ -139,6 +141,7 @@ V['AI_Applications_Engineer']=V['AI_Applications_Engineer'].replace('AWS, Postgr
 V['AI_Engineer_Saudi']=V['AI_Engineer_Saudi'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 V['Applied_AI_Engineer']=V['Applied_AI_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 V['Solutions_Engineer']=V['Solutions_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
+V['Senior_Product_Engineer']=V['Senior_Product_Engineer'].replace('AWS, PostgreSQL</p>','AWS, PostgreSQL, REST APIs</p>')
 for name, html in V.items():
     pathlib.Path(f'variants/{name}.html').write_text(html)
 print(list(V))
